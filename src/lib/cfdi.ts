@@ -249,6 +249,12 @@ export function formatMoney(n: number | null | undefined, moneda?: string | null
 }
 export function formatFecha(iso?: string | null) {
   if (!iso) return '—'
+  // Con zona (…Z o ±hh:mm) es un instante: se muestra el día local. Cortar a 10 caracteres daba el día
+  // de UTC, uno de más entre las 18:00 y las 24:00 en México. Sin zona (fecha_timbrado) ya es hora local.
+  if (/T\d{2}:\d{2}.*(Z|[+-]\d{2}:?\d{2})$/.test(iso)) {
+    const t = new Date(iso)
+    if (!Number.isNaN(t.getTime())) return `${String(t.getDate()).padStart(2, '0')}/${String(t.getMonth() + 1).padStart(2, '0')}/${t.getFullYear()}`
+  }
   const [y, m, d] = iso.slice(0, 10).split('-')
   return y && m && d ? `${d}/${m}/${y}` : iso
 }

@@ -89,3 +89,16 @@ test('fase 2: opciones de moneda y TC, archivos y cancelable', async () => {
     assert.equal(req[0], '/api/1/cfdi/3/cancelable?motivo=01')
   } finally { globalThis.fetch = original }
 })
+
+test('formatFecha: un instante UTC se muestra con el día de México, no el de UTC', () => {
+  const antes = process.env.TZ
+  process.env.TZ = 'America/Mexico_City'
+  try {
+    assert.equal(lib.formatFecha('2026-11-26T02:05:32.135Z'), '25/11/2026') // 20:05 del 25 en CDMX
+    assert.equal(lib.formatFecha('2026-11-25T21:05:32.135Z'), '25/11/2026')
+    assert.equal(lib.formatFecha('2026-11-26T02:05:32-06:00'), '26/11/2026')
+    assert.equal(lib.formatFecha('2026-11-25T23:59:00'), '25/11/2026') // sin zona: ya es hora local
+    assert.equal(lib.formatFecha('2026-11-25'), '25/11/2026')
+    assert.equal(lib.formatFecha(null), '—')
+  } finally { if (antes === undefined) delete process.env.TZ; else process.env.TZ = antes }
+})
