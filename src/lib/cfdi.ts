@@ -277,3 +277,28 @@ export function formatFechaHora(iso?: string | null) {
   const d = new Date(iso)
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })
 }
+
+// ── CSV (con BOM para que Excel respete acentos) ──
+// Texto que empieza con = + - @ se antepone con ' para que Excel no lo tome como fórmula (salvo números).
+const csvCell = (v: unknown) => {
+  let s = String(v ?? '')
+  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = "'" + s
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+}
+const csv = (head: string[], rows: unknown[][]) => '﻿' + [head, ...rows].map(r => r.map(csvCell).join(',')).join('\r\n')
+
+// CFDI emitidos (también los complementos de pago: sus facturas van en "Facturas").
+export function cfdisCsv(rows: Cfdi[]): string {
+  return csv(['Serie-folio', 'Tipo', 'Estado', 'Modo prueba', 'Origen', 'Facturas', 'Pago', 'Prebill', 'RFC receptor', 'Total', 'Moneda', 'Método', 'Forma', 'Fecha timbrado', 'UUID', 'Estatus SAT'],
+    rows.map(c => [serieFolio(c), TIPO_LABEL[c.tipo] ?? c.tipo, ESTADO_LABEL[c.estado] ?? c.estado, c.prueba ? 'Sí' : '', c.origen === 'interno' ? 'Registro manual' : 'Timbrado en Aptus',
+      (c.documentos ?? []).map(d => d.invoice_number).join(' ') || c.invoice_number || '', c.payment_id ?? '', c.prebill_id ?? '', c.receptor_rfc ?? '',
+      c.tipo === 'P' ? '' : c.total ?? '', c.moneda ?? '', c.metodo_pago ?? '', c.forma_pago ?? '', c.fecha_timbrado || c.fecha || '', c.uuid ?? '', c.status_sat ?? '']))
+}
+export function pendientesCsv(rows: Pendiente[]): string {
+  return csv(['Factura', 'Fecha', 'Cliente', 'Prebill', 'Estado en Books', 'Total', 'Saldo', 'Moneda', 'Por qué está aquí', 'Último CFDI'],
+    rows.map(f => [f.invoice_number, f.fecha, f.cliente_nombre, f.prebill_id ?? '', f.status_books, f.total, f.saldo, f.moneda, f.motivo, f.ultimo_cfdi?.estado ? ESTADO_LABEL[f.ultimo_cfdi.estado] ?? f.ultimo_cfdi.estado : '']))
+}
+export function pagosCsv(rows: Pago[]): string {
+  return csv(['Pago', 'Fecha', 'Cliente', 'Forma de pago', 'Facturas', 'Monto', 'Moneda', 'Error del último intento'],
+    rows.map(p => [p.payment_number, p.fecha, p.cliente_nombre, p.forma_pago ?? '', p.documentos.map(d => d.invoice_number).join(' '), p.monto, p.moneda, p.error_ultimo_intento ?? '']))
+}

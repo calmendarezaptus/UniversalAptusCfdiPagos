@@ -21,7 +21,7 @@ export function Encabezado({ icon: Icon, titulo, subtitulo, theme, setTheme, acc
     catch { window.location.href = screenUrl(MENU_URL, {}) }
   }
   return (
-    <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-5 gap-0 relative z-10">
+    <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-5 gap-0 relative z-10 print:hidden">
       <div className="flex items-center gap-4 min-w-0">
         <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-theme-from to-theme-to flex items-center justify-center shrink-0 shadow-sm border border-black/5 text-white"><Icon className="w-7 h-7" /></div>
         <div className="min-w-0">
@@ -49,7 +49,7 @@ export function NavCfdi({ actual }: { actual: 'pendientes' | 'emitidos' | 'pagos
     { id: 'pagos', label: 'Complementos de pago', href: screenUrl(PAGOS_URL, {}) },
   ] as const
   return (
-    <nav aria-label="Secciones de CFDI" className="relative z-10 mb-4 flex gap-1 bg-slate-50 p-1 rounded-xl border border-slate-200 w-max max-w-full overflow-x-auto">
+    <nav aria-label="Secciones de CFDI" className="relative z-10 mb-4 print:hidden flex gap-1 bg-slate-50 p-1 rounded-xl border border-slate-200 w-max max-w-full overflow-x-auto">
       {items.map(i => (
         <a key={i.id} href={i.href} aria-current={actual === i.id ? 'page' : undefined}
           className={cn('px-3 py-2 text-xs sm:text-sm font-semibold rounded-lg whitespace-nowrap transition-all',

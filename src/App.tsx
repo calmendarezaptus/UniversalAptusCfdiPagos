@@ -3,13 +3,14 @@ import 'animate.css'
 import { Toaster, toast } from 'sonner'
 import { AlertTriangle, CheckCircle2, ExternalLink, FileCheck2, HandCoins, Info, Loader2, RefreshCw, Stamp } from 'lucide-react'
 import { Card } from '@/components/ui/card'
+import { BotonCsv, BotonPdf, EncabezadoImpresion } from '@/components/Exportar'
 import { Button } from '@/components/ui/button'
 import { StatusModal, type StatusModalType } from '@/components/StatusModal'
 import { Archivos, AvisoProveedor, Encabezado, EstadoBadge, MonedaTc, NavCfdi, urlEmitido } from '@/components/Comun'
 import { cn } from '@/lib/utils'
 import { gradientBtnCls, useTheme } from '@/lib/ui'
 import {
-  esperarTrabajo, formatFecha, formatMoney, getCfdis, getPagos, getProveedor, prepararComplemento, serieFolio, timbrarComplemento,
+  cfdisCsv, esperarTrabajo, formatFecha, formatMoney, getCfdis, getPagos, pagosCsv, getProveedor, prepararComplemento, serieFolio, timbrarComplemento,
   type Cfdi, type OpcionesMoneda, type Pago, type Preparado, type Proveedor,
 } from '@/lib/cfdi'
 
@@ -82,10 +83,10 @@ function App() {
 
   const d = prep.data
   return (
-    <div className="min-h-screen bg-slate-50/50 p-2 sm:p-4 lg:p-8 flex justify-center items-start font-sans w-full">
+    <div className="min-h-screen bg-slate-50/50 p-2 sm:p-4 lg:p-8 print:p-0 flex justify-center items-start font-sans w-full">
       <Toaster position="top-center" richColors />
-      <Card className="w-full bg-gradient-to-b from-[#F3F9FD] to-white border border-slate-200 rounded-[20px] overflow-hidden p-3 sm:p-5 lg:p-8 relative animate__animated animate__fadeIn animate__faster">
-        <div className="absolute top-0 left-0 right-0 h-15 bg-gradient-to-b from-theme-light to-transparent pointer-events-none z-0"></div>
+      <Card className="w-full bg-gradient-to-b from-[#F3F9FD] to-white border border-slate-200 rounded-[20px] overflow-hidden p-3 sm:p-5 lg:p-8 print:p-0 print:border-0 print:shadow-none print:rounded-none print:bg-none print:bg-white relative animate__animated animate__fadeIn animate__faster">
+        <div className="absolute top-0 left-0 right-0 h-15 bg-gradient-to-b from-theme-light to-transparent pointer-events-none z-0 print:hidden"></div>
         <Encabezado icon={HandCoins} titulo="Complementos de pago" subtitulo="Pagos de Books a facturas PPD que necesitan su complemento de pago" theme={theme} setTheme={setTheme}
           acciones={<Button variant="outline" onClick={() => void load()} disabled={loading} className="flex-1 lg:flex-none h-11 px-4 rounded-lg border-slate-200 text-slate-700 gap-2"><RefreshCw className={cn('w-4 h-4', loading && 'animate-spin')} />Actualizar</Button>} />
         <NavCfdi actual="pagos" />
@@ -97,7 +98,14 @@ function App() {
         <div className="relative z-10 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] gap-4 items-start" inert={timbrando}>
           <div className="space-y-4 min-w-0">
             <section className="border border-slate-200 rounded-xl bg-white p-3 sm:p-4">
-              <h2 className="text-sm font-semibold text-slate-800 mb-2">Pagos por complementar{data ? ` (${data.pagos.length})` : ''}</h2>
+              <EncabezadoImpresion titulo="Complementos de pago" />
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <h2 className="text-sm font-semibold text-slate-800">Pagos por complementar{data ? ` (${data.pagos.length})` : ''}</h2>
+                <div className="flex gap-2">
+                  <BotonCsv nombre={`Pagos por complementar ${new Date().toISOString().slice(0, 10)}`} csv={() => pagosCsv(data?.pagos ?? [])} disabled={!data?.pagos.length} />
+                  <BotonPdf titulo={`Complementos de pago ${new Date().toISOString().slice(0, 10)}`} disabled={!data} />
+                </div>
+              </div>
               {error && <p role="alert" className="text-xs text-red-700 mb-2">{error}</p>}
               {loading && !data ? <p className="text-xs text-slate-500">Cargando…</p> : !data?.pagos.length ? (
                 <p className="text-sm text-emerald-700 flex items-center gap-1.5"><CheckCircle2 className="w-4 h-4" />No hay pagos pendientes de complemento{data ? ` (${data.ppd} CFDI PPD vigente${data.ppd === 1 ? '' : 's'})` : ''}.</p>
@@ -121,10 +129,13 @@ function App() {
             </section>
             {!!data?.hechos.length && (
               <section className="border border-slate-200 rounded-xl bg-white p-3 sm:p-4">
-                <h2 className="text-sm font-semibold text-slate-800 mb-2">Complementos timbrados ({data.hechos.length})</h2>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <h2 className="text-sm font-semibold text-slate-800">Complementos timbrados ({data.hechos.length})</h2>
+                  <BotonCsv nombre={`Complementos timbrados ${new Date().toISOString().slice(0, 10)}`} csv={() => cfdisCsv(data.hechos)} />
+                </div>
                 <ul className="divide-y divide-slate-100 text-xs">
-                  {data.hechos.slice(0, 10).map(c => (
-                    <li key={c.id} className="py-1.5 flex flex-wrap items-center justify-between gap-2">
+                  {data.hechos.map((c, i) => (
+                    <li key={c.id} className={cn('py-1.5 flex flex-wrap items-center justify-between gap-2', i >= 10 && 'hidden print:flex')}>
                       <a href={urlEmitido(c)} className="font-semibold hover:underline">{serieFolio(c)}</a>
                       <span className="text-slate-500">{(c.documentos ?? []).map(x => x.invoice_number).join(', ') || c.invoice_number}</span>
                       <span className="text-slate-500">{formatFecha(c.fecha_timbrado)}</span>
@@ -136,7 +147,7 @@ function App() {
             )}
           </div>
 
-          <section ref={detalleRef} className="border border-slate-200 rounded-xl bg-white p-3 sm:p-4 min-w-0">
+          <section ref={detalleRef} className="border border-slate-200 rounded-xl bg-white p-3 sm:p-4 min-w-0 print:hidden">
             {!sel ? <p className="text-sm text-slate-500 flex items-center gap-1.5"><Info className="w-4 h-4" />Elige un pago para ver su complemento.</p>
               : prep.loading ? <p role="status" className="text-sm text-slate-600 flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin text-theme-text" />Armando el complemento…</p>
               : prep.error ? <p role="alert" className="text-sm text-red-700">{prep.error}</p>

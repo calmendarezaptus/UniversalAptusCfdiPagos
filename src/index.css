@@ -160,3 +160,23 @@
 .animation-delay-4000 {
   animation-delay: 4s;
 }
+
+/* ── Impresión / PDF (igual en Reportes y CFDI) ─────────────────────────────
+   Hoja horizontal; las tablas salen completas (sin recuadros con scroll, sin
+   encabezados fijos ni texto cortado). Lo que no va en el PDF lleva print:hidden. */
+@media print {
+  @page { size: landscape; margin: 10mm; }
+  html, body, #root { background: #fff !important; }
+  body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .overflow-auto, .overflow-x-auto, .overflow-y-auto, .overflow-hidden { overflow: visible !important; }
+  [class*="max-h-"] { max-height: none !important; }
+  [class*="min-h-"] { min-height: 0 !important; }
+  .sticky { position: static !important; box-shadow: none !important; }
+  table { width: 100% !important; min-width: 0 !important; table-layout: auto !important; }
+  thead { display: table-header-group; }
+  tfoot { display: table-row-group; }
+  tr { break-inside: avoid; }
+  .truncate { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; }
+  .animate__animated, .animate-blob { animation: none !important; }
+  [data-sonner-toaster] { display: none !important; }
+}

@@ -102,3 +102,18 @@ test('formatFecha: un instante UTC se muestra con el día de México, no el de U
     assert.equal(lib.formatFecha(null), '—')
   } finally { if (antes === undefined) delete process.env.TZ; else process.env.TZ = antes }
 })
+
+test('CSV: CFDI emitidos, facturas por timbrar y pagos por complementar', () => {
+  const lineas = s => s.replace('﻿', '').split('\r\n')
+  const ingreso = { id: 4, tipo: 'I', origen: 'aptus', estado: 'vigente', prueba: true, serie: 'A', folio: '4', invoice_number: 'INV-000874', payment_id: null, prebill_id: 14,
+    receptor_rfc: 'XIA190128J61', total: 11600, moneda: 'MXN', metodo_pago: 'PUE', forma_pago: '03', fecha_timbrado: '2026-12-01T10:00:00', uuid: 'U-1', status_sat: 'Vigente' }
+  const pago = { id: 5, tipo: 'P', origen: 'aptus', estado: 'vigente', serie: 'P', folio: '1', invoice_number: null, payment_id: '99', total: 0, moneda: 'XXX', documentos: [{ invoice_number: 'INV-1' }, { invoice_number: 'INV-2' }] }
+  const c = lineas(lib.cfdisCsv([ingreso, pago]))
+  assert.equal(c[0], 'Serie-folio,Tipo,Estado,Modo prueba,Origen,Facturas,Pago,Prebill,RFC receptor,Total,Moneda,Método,Forma,Fecha timbrado,UUID,Estatus SAT')
+  assert.equal(c[1], 'A-4,Ingreso,Vigente,Sí,Timbrado en Aptus,INV-000874,,14,XIA190128J61,11600,MXN,PUE,03,2026-12-01T10:00:00,U-1,Vigente')
+  assert.equal(c[2], 'P-1,Complemento de pago,Vigente,,Timbrado en Aptus,INV-1 INV-2,99,,,,XXX,,,,,')
+  const p = lineas(lib.pendientesCsv([{ invoice_number: 'INV-000875', fecha: '2026-12-03', cliente_nombre: 'Cliente, de Prueba', prebill_id: 15, status_books: 'paid', total: 500, saldo: 0, moneda: 'MXN', motivo: 'Pagada sin CFDI', ultimo_cfdi: { estado: 'cancelado' } }]))
+  assert.equal(p[1], 'INV-000875,2026-12-03,"Cliente, de Prueba",15,paid,500,0,MXN,Pagada sin CFDI,Cancelado')
+  const g = lineas(lib.pagosCsv([{ payment_number: '7', fecha: '2026-12-04', cliente_nombre: 'X', forma_pago: '03', documentos: [{ invoice_number: 'INV-1' }], monto: 100, moneda: 'MXN', error_ultimo_intento: '=fallo' }]))
+  assert.equal(g[1], "7,2026-12-04,X,03,INV-1,100,MXN,'=fallo")
+})
