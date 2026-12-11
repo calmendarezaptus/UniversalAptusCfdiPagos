@@ -14,8 +14,11 @@ export interface Proveedor {
 export interface Pendiente {
   invoice_id: string; invoice_number: string; status_books: string; fecha: string; total: number; saldo: number; moneda: string
   cliente_id: string; cliente_nombre: string; prebill_id: number | null; motivo: string; ultimo_cfdi: { id?: number; uuid?: string; estado?: Estado } | null
+  // fase 3: una factura puede tener varios CFDI y quedar timbrada en parte
+  estado?: 'pendiente' | 'parcial' | 'timbrando'; timbrado?: number; saldo_por_timbrar?: number
+  cfdi?: { cfdi_id: number; estado: Estado; modo?: ModoCfdi; parte?: number | null; partes?: number | null; uuid?: string | null; porcion?: number; excluido?: number }[]
 }
-export interface Pendientes { proveedor: string; momento: string; solo_prebills: boolean; total: number; facturas: Pendiente[] }
+export interface Pendientes { proveedor: string; momento: string; solo_prebills: boolean; total: number; parciales?: number; facturas: Pendiente[] }
 export interface ConceptoPrep {
   linea: number; nombre?: string; descripcion_books?: string; concepto: string | null; reconocido_por?: string | null; cantidad: number; valor_unitario: number
   importe: number; descuento: number; iva?: number; iva_books?: number; tasa?: number; clave_prod_serv?: string; clave_unidad?: string; objeto_imp?: string; incluido: boolean
@@ -24,10 +27,80 @@ export interface Receptor {
   rfc: string; nombre: string; regimen_fiscal: string; cp: string; uso_cfdi: string; tipo: string; residencia_fiscal?: string | null; num_reg_id_trib?: string | null
   origen?: Record<string, string>
 }
-// ── Moneda y tipo de cambio (fase 2) ──
-export type MonedaCfdi = 'factura' | 'mxn'
+// ── Moneda y tipo de cambio (fase 2; USD y EUR desde la fase 3) y receptor (fase 3) ──
+export type MonedaCfdi = 'factura' | 'mxn' | 'usd' | 'eur'
 export type FuenteTc = 'books' | 'banxico' | 'manual'
-export interface OpcionesMoneda { moneda?: MonedaCfdi; tc_fuente?: FuenteTc; tipo_cambio?: string }
+// receptor_id: ausente = el de omisión del cliente; 'principal' = el cliente padre; número = razón social hija.
+export type ReceptorId = number | 'principal'
+export interface OpcionesMoneda { moneda?: MonedaCfdi; tc_fuente?: FuenteTc; tipo_cambio?: string; receptor_id?: ReceptorId }
+// Monedas a las que se puede timbrar una factura: la suya, de MXN a USD/EUR y de USD/EUR a MXN (USD↔EUR no).
+export function monedasDestino(monedaFactura?: string | null): { v: MonedaCfdi; label: string }[] {
+  const m = (monedaFactura || 'MXN').toUpperCase()
+  const propia = { v: 'factura' as MonedaCfdi, label: `${m} (la de la factura)` }
+  if (m === 'MXN') return [propia, { v: 'usd', label: 'USD (convertir)' }, { v: 'eur', label: 'EUR (convertir)' }]
+  return [propia, { v: 'mxn', label: 'MXN (convertir)' }]
+}
+// Hay tipo de cambio que elegir si la factura o el CFDI no están en MXN.
+export const usaTipoCambio = (monedaFactura?: string | null, moneda?: MonedaCfdi) =>
+  (!!monedaFactura && monedaFactura.toUpperCase() !== 'MXN') || moneda === 'usd' || moneda === 'eur'
+
+// ── Razones sociales (fase 3): el cliente padre (id null, principal) y sus hijas ──
+export interface RazonSocial {
+  id: number | null; principal: boolean; cliente_id: string; rfc: string; nombre: string; regimen_fiscal: string; cp: string; uso_cfdi_omision?: string
+  residencia_fiscal?: string | null; num_reg_id_trib?: string | null; email?: string | null; notas?: string | null; activa: boolean; tipo?: string
+  validacion?: { estado: 'lista' | 'incompleta' | 'invalida'; faltan?: string[]; bloqueantes?: string[]; avisos?: string[] }
+  cfdi?: { total: number; vigentes: number; monto_por_moneda?: { moneda: string; monto: number }[] }; ultimo_uso?: string | null
+}
+export interface RazonesCliente {
+  cliente: { id: string; nombre: string; moneda?: string; status?: string }; razon_social_omision_id: number | null
+  receptor_omision: 'principal' | number; razones: RazonSocial[]
+}
+export const razonKey = (r: Pick<RazonSocial, 'id'>): ReceptorId => r.id ?? 'principal'
+
+// ── Varios CFDI por factura (fase 3) ──
+export type ModoCfdi = 'completa' | 'por_conceptos' | 'por_importe' | 'agrupada'
+export const MODO_LABEL: Record<string, string> = { completa: 'Completa', por_conceptos: 'Por conceptos', por_importe: 'Por importe', agrupada: 'Agrupado' }
+export interface LineaFactura {
+  linea_id: string; linea: number; nombre: string; concepto: string | null; timbrable: boolean; motivo: string | null; tasa: number | null; moneda: string
+  base: number; iva: number; importe: number; timbrado: number; saldo_base: number; saldo_iva: number; saldo: number
+}
+export interface Porcion {
+  invoice_id?: string; invoice_number?: string; moneda_factura?: string; subtotal?: number; iva?: number; total: number; excluido?: number
+  moneda_cfdi?: string; tipo_cambio?: number | null; subtotal_cfdi?: number; iva_cfdi?: number; total_cfdi?: number
+  lineas?: { linea_id: string; concepto?: string | null; base: number; iva: number; importe: number; importe_linea?: number; completa?: boolean; excluido?: boolean }[]
+}
+export interface ConceptoSolicitud { claveProd?: string; cantidad?: number; descripcion?: string; valorUnitario?: number; importe?: number; descuento?: number; descripcionPDF?: string }
+export interface ParteDivision {
+  parte: number; partes: number; folio: string; receptor_id: ReceptorId | null; receptor_fuente?: string; receptor?: Receptor
+  lineas: Porcion['lineas']; importe_pedido?: number | null; porcion?: Porcion; moneda_cfdi?: string; conversion?: string | null; tipo_cambio?: number | null
+  metodo_pago?: string; forma_pago?: string; referencias?: string[]; conceptos?: (ConceptoPrep | ConceptoSolicitud)[]
+  totales?: { cfdi?: Record<string, number>; books?: Record<string, number> }; puede_timbrar: boolean; bloqueantes: string[]; avisos: string[]
+}
+export interface Division {
+  invoice_id: string; invoice_number: string; status_books?: string; cliente?: { id: string; nombre: string }; modo: 'por_conceptos' | 'por_importe'; agrupar?: 'concepto' | null
+  moneda_factura: string; moneda_cfdi: string; conversion?: string | null; tipo_cambio?: number | null; tipo_cambio_info?: TipoCambioInfo | null; requiere_confirmar_tipo_cambio?: boolean
+  total_factura: number; timbrado: number; saldo_por_timbrar: number; saldo_timbrable: number; total_partes: number; saldo_despues: number
+  lineas: LineaFactura[]; partes: ParteDivision[]; cfdi_existentes?: Cfdi[]; puede_timbrar: boolean; bloqueantes: string[]; avisos: string[]
+}
+export interface Agrupado {
+  modo: 'agrupada'; consolidar: boolean; folio: string; cliente?: { id: string; nombre: string }; receptor_id: ReceptorId | null; receptor_fuente?: string; receptor?: Receptor
+  moneda_cfdi: string; tipo_cambio?: number | null; metodo_pago?: string; forma_pago?: string
+  facturas: { invoice_id: string; invoice_number: string; status_books?: string; moneda: string; total_factura: number; timbrado: number; saldo_por_timbrar: number
+    conversion?: string | null; tipo_cambio?: number | null; metodo_pago?: string; forma_pago?: string; porcion?: Porcion; bloqueantes: string[] }[]
+  conceptos: ConceptoSolicitud[]
+  totales: { cfdi: Record<string, number> & { moneda?: string }; facturas?: { moneda: string; total: number }[]; suma_cfdi_por_factura?: number; diferencia_consolidado?: number }
+  referencias?: string[]; requiere_confirmar_tipo_cambio?: boolean; tipo_cambio_info?: TipoCambioInfo | null; puede_timbrar: boolean; bloqueantes: string[]; avisos: string[]
+}
+// Lo que se pide al dividir: por conceptos (lineas) o por importe (con IVA); receptor por parte opcional.
+export type ParteSolicitud = { lineas: string[]; receptor_id?: ReceptorId } | { importe: number; receptor_id?: ReceptorId }
+export interface Sustituto {
+  cfdi_id_anterior: number; uuid_anterior: string; modo: ModoCfdi; folio: string; tipo_relacion: string; receptor_id: ReceptorId | null; receptor?: Receptor
+  moneda_cfdi?: string; tipo_cambio?: number | null; metodo_pago?: string; forma_pago?: string
+  facturas?: { invoice_id: string; invoice_number: string; porcion_anterior?: Porcion; porcion?: Porcion }[]; conceptos?: ConceptoSolicitud[]
+  totales?: { cfdi?: { moneda?: string; subtotal?: number; total?: number }; anterior?: { moneda?: string; total?: number }; diferencia?: number }
+  referencias?: string[]; cancelacion_anterior?: { motivo: string; cuando: string }
+  requiere_confirmar_tipo_cambio?: boolean; tipo_cambio_info?: TipoCambioInfo | null; puede_timbrar: boolean; bloqueantes: string[]; avisos: string[]
+}
 export interface TipoCambioInfo {
   valor: number | null; fuente: FuenteTc; moneda: string; en_cfdi?: boolean; books?: number | null; fecha_pago?: string
   banxico?: { tipo_cambio: number; fecha_fix: string; rango_aceptado?: { maximo: number; maximo_sat?: number } } | null
@@ -43,6 +116,8 @@ export interface Cancelacion {
 export interface Cancelable {
   cfdi_id: number; puede: boolean; bloqueantes: string[]; avisos: string[]
   complementos_vigentes: { cfdi_id: number; uuid: string; serie: string; folio: string; estado: Estado; payment_id: string }[]
+  // fase 3: qué saldo vuelve a cada factura si se cancela
+  facturas_liberadas?: { invoice_id: string; invoice_number: string; moneda: string; vuelve_al_saldo: number; otros_cfdi_vivos: number; timbrado_despues: number }[]
 }
 
 export interface Preparado {
@@ -53,12 +128,21 @@ export interface Preparado {
   documentos?: DocumentoPago[]; monto?: number
   idempotency_key?: string; cfdi_existentes?: Cfdi[]; puede_timbrar: boolean; bloqueantes: string[]; avisos: string[]
   moneda_factura?: string; moneda_cfdi?: string; conversion?: string | null; requiere_confirmar_tipo_cambio?: boolean
-  opciones?: { moneda?: MonedaCfdi; tc_fuente?: FuenteTc; tipo_cambio?: number | null }; tipo_cambio_info?: TipoCambioInfo | null; tipo_cambio_p?: number | null
+  opciones?: { moneda?: MonedaCfdi; tc_fuente?: FuenteTc; tipo_cambio?: number | null; receptor_id?: ReceptorId | null }; tipo_cambio_info?: TipoCambioInfo | null; tipo_cambio_p?: number | null
+  // fase 3
+  cliente?: { id: string; nombre: string }; receptor_id?: ReceptorId | null; receptor_fuente?: string
+  modo?: ModoCfdi; total_factura?: number; timbrado?: number; saldo_por_timbrar?: number; porcion?: Porcion; lineas?: LineaFactura[]
+  // complementos: reparto entre los CFDI de cada factura y un complemento por receptor
+  reparto?: { invoice_id: string; invoice_number: string; aplicado: number; cfdi: { cfdi_id: number; uuid: string; modo?: ModoCfdi; parte?: number | null; importe: number }[] }[]
+  separado?: boolean; monto_total?: number
+  complementos?: { complemento: number; receptor?: Receptor; receptor_id?: ReceptorId | null; folio?: string; monto: number; documentos: DocumentoPago[] }[]
 }
 export interface DocumentoPago {
   invoice_id: string; invoice_number: string; cfdi_id?: number | null; uuid?: string | null; num_parcialidad?: number
   saldo_anterior?: number; importe_pagado?: number; saldo_insoluto?: number; monto_books?: number; aplicado?: number
   moneda_dr?: string; equivalencia?: number
+  facturas?: { invoice_id: string; invoice_number: string; importe: number }[]; modo?: ModoCfdi; parte?: number | null; partes?: number | null
+  cfdi?: { cfdi_id: number; uuid: string; modo?: ModoCfdi; parte?: number | null; partes?: number | null; receptor_rfc?: string; razon_social_id?: number | null }[]
 }
 export interface Cfdi {
   id: number; tipo: 'I' | 'E' | 'P'; origen: 'aptus' | 'interno'; estado: Estado; trabajo_en_curso?: unknown
@@ -73,12 +157,30 @@ export interface Cfdi {
   pdf?: { leyenda: 'en_proceso' | 'cancelado' | null; leyenda_esperada?: string | null; disponible?: boolean; original_disponible?: boolean; pendiente?: boolean }
   moneda_factura?: string | null; total_factura?: number | null; conversion?: string | null; tipo_cambio_fuente?: FuenteTc | null
   tipo_cambio_books?: number | null; tipo_cambio_fix?: number | null; tipo_cambio_fix_fecha?: string | null; tipo_cambio_confirmado?: boolean; advertencias?: string[] | null
+  // fase 3
+  modo?: ModoCfdi; division_id?: string | null; parte?: number | null; partes?: number | null; solicitud_id?: string | null
+  cliente?: { id: string; nombre: string } | null
+  receptor?: { razon_social_id: number | null; principal: boolean; rfc: string; nombre: string; regimen_fiscal?: string; cp?: string; uso_cfdi?: string } | null
+  facturas?: (Porcion & { invoice_id: string; invoice_number: string })[]
+  hermanos?: { cfdi_id: number; parte: number | null; partes: number | null; estado: Estado; uuid: string | null; serie: string | null; folio: string | null; total: number | null; moneda: string | null; razon_social_id?: number | null; receptor_rfc?: string | null }[]
+  sustitucion?: { cfdi_id_anterior: number; uuid_anterior: string; estado: string; error?: string | null } | null
+  sustituido_por?: { cfdi_id: number; uuid?: string | null; estado?: Estado } | number | null
+  error_api?: { code?: string; message?: string; status?: number; detalle?: unknown } | null; bloqueantes?: string[]
 }
 export interface Pago {
   payment_id: string; payment_number: string; fecha: string; monto: number; moneda: string; modo_pago_books?: string; forma_pago?: string
   cliente_id: string; cliente_nombre: string; documentos: DocumentoPago[]; complementos_cancelados?: number; error_ultimo_intento?: string | null
+  complementos_necesarios?: number
 }
-export interface Trabajo { cfdi_id: number; estado: Estado; idempotency_key?: string; avisos?: string[] }
+// 202 de un timbrado: un CFDI (completa, agrupado, sustituto, complemento) o varios (división, complementos por receptor).
+export interface Trabajo {
+  cfdi_id?: number; estado: Estado; idempotency_key?: string; avisos?: string[]; folio_solicitado?: string
+  cfdi_ids?: number[]; partes?: { parte: number; partes: number; cfdi_id: number; folio_solicitado?: string; total?: number; moneda?: string }[]; saldo_despues?: number
+  complementos?: { cfdi_id: number; complemento: number; receptor_rfc?: string; folio_solicitado?: string; monto?: number }[]
+}
+// Los CFDI que creó un timbrado, en orden.
+export const idsDeTrabajo = (t: Trabajo): number[] =>
+  t.cfdi_ids?.length ? t.cfdi_ids : t.complementos?.length ? t.complementos.map(c => c.cfdi_id) : Number.isInteger(t.cfdi_id) ? [t.cfdi_id as number] : []
 
 // ── Lectura y escritura ──
 type Fail = Error & { uncertain?: boolean; status?: number }
@@ -111,13 +213,16 @@ async function write<T>(org: string, path: string, body: unknown, ok: (d: unknow
   return data as T
 }
 const isObj = (d: unknown): d is Record<string, unknown> => !!d && typeof d === 'object' && !Array.isArray(d)
-const esTrabajo = (d: unknown) => isObj(d) && Number.isInteger(d.cfdi_id)
+const enteros = (l: unknown) => Array.isArray(l) && l.length > 0 && l.every(Number.isInteger)
+const esTrabajo = (d: unknown) => isObj(d) && (Number.isInteger(d.cfdi_id) || enteros(d.cfdi_ids)
+  || (Array.isArray(d.complementos) && enteros(d.complementos.map(c => isObj(c) ? c.cfdi_id : null))))
 
 export const getProveedor = (org: string) => read<Proveedor>(org, 'cfdi/proveedor', isObj)
 export const getPendientes = (org: string, todas: boolean) => read<Pendientes>(org, `cfdi/pendientes${todas ? '?todas=1' : ''}`, d => isObj(d) && Array.isArray(d.facturas))
 // Solo lo elegido; el tipo de cambio solo con la fuente manual.
 export function opcionesQuery(o: OpcionesMoneda = {}, { conMoneda = true } = {}): string {
   const q = new URLSearchParams()
+  if (conMoneda && o.receptor_id !== undefined) q.set('receptor_id', String(o.receptor_id))
   if (conMoneda && o.moneda) q.set('moneda', o.moneda)
   if (o.tc_fuente) q.set('tc_fuente', o.tc_fuente)
   if (o.tc_fuente === 'manual' && o.tipo_cambio?.trim()) q.set('tipo_cambio', o.tipo_cambio.trim())
@@ -160,6 +265,7 @@ export const getEstatus = (org: string, id: number) => read<{ registro?: Cfdi; a
 
 function cuerpoMoneda(o: OpcionesMoneda, confirmarTc: boolean, conMoneda: boolean) {
   const b: Record<string, unknown> = {}
+  if (conMoneda && o.receptor_id !== undefined) b.receptor_id = o.receptor_id
   if (conMoneda && o.moneda) b.moneda = o.moneda
   if (o.tc_fuente) b.tc_fuente = o.tc_fuente
   if (o.tc_fuente === 'manual' && o.tipo_cambio?.trim()) b.tipo_cambio = o.tipo_cambio.trim()
@@ -170,6 +276,67 @@ export const timbrarFactura = (org: string, invoiceId: string, o: OpcionesMoneda
   write<Trabajo>(org, 'cfdi/timbrar', { invoice_id: invoiceId, confirmar: true, ...cuerpoMoneda(o, confirmarTc, true) }, esTrabajo)
 export const timbrarComplemento = (org: string, paymentId: string, o: OpcionesMoneda = {}, confirmarTc = false) =>
   write<Trabajo>(org, 'cfdi/complemento', { payment_id: paymentId, confirmar: true, ...cuerpoMoneda(o, confirmarTc, false) }, esTrabajo)
+// ── Fase 3: razones sociales, división, agrupado, sustituto y reparto manual de un pago ──
+export const getRazones = (org: string, clienteId: string) =>
+  read<RazonesCliente>(org, `clientes/${encodeURIComponent(clienteId)}/razones-sociales?activa=1`, d => isObj(d) && Array.isArray(d.razones))
+// Vista previa por POST (no timbra): un error de red no es incierto.
+async function previa<T>(org: string, path: string, body: unknown, valid: (d: unknown) => boolean): Promise<T> {
+  let response: Response
+  try { response = await fetch(url(org, path), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(60000) }) }
+  catch { throw new Error('No hay conexión con el servicio de CFDI.') }
+  const data = await response.json().catch(() => null)
+  if (!response.ok) throw fail(typeof data?.error === 'string' ? data.error : 'No se pudo armar la vista previa.', false, response.status)
+  if (!valid(data)) throw new Error('Respuesta inesperada del servicio de CFDI.')
+  return data as T
+}
+const conBloqueantes = (d: unknown) => isObj(d) && Array.isArray(d.bloqueantes)
+// Partes que se pueden pedir en una división (la función acepta hasta 20).
+export const MAX_PARTES_UI = 20
+// Facturas en un CFDI agrupado (la API acepta de 2 a 50).
+export const MAX_AGRUPAR_UI = 50
+export type CuerpoDivision = { partes: ParteSolicitud[] } | { agrupar: 'concepto' }
+export const prepararDivision = (org: string, invoiceId: string, div: CuerpoDivision, o: OpcionesMoneda = {}) =>
+  previa<Division>(org, 'cfdi/preparar-division', { invoice_id: invoiceId, ...div, ...cuerpoMoneda(o, false, true) }, d => conBloqueantes(d) && Array.isArray((d as { partes?: unknown }).partes))
+export const timbrarDivision = (org: string, invoiceId: string, div: CuerpoDivision, o: OpcionesMoneda = {}, confirmarTc = false, solicitudId?: string) =>
+  write<Trabajo>(org, 'cfdi/timbrar', { invoice_id: invoiceId, ...div, ...(solicitudId ? { solicitud_id: solicitudId } : {}), confirmar: true, ...cuerpoMoneda(o, confirmarTc, true) }, esTrabajo)
+export const prepararAgrupado = (org: string, invoiceIds: string[], consolidar: boolean, o: OpcionesMoneda = {}) =>
+  previa<Agrupado>(org, 'cfdi/preparar-agrupado', { invoice_ids: invoiceIds, consolidar, ...cuerpoMoneda(o, false, true) }, d => conBloqueantes(d) && Array.isArray((d as { facturas?: unknown }).facturas))
+export const timbrarAgrupado = (org: string, invoiceIds: string[], consolidar: boolean, o: OpcionesMoneda = {}, confirmarTc = false, solicitudId?: string) =>
+  write<Trabajo>(org, 'cfdi/timbrar', { agrupado: { invoice_ids: invoiceIds, consolidar, ...(solicitudId ? { solicitud_id: solicitudId } : {}) }, confirmar: true, ...cuerpoMoneda(o, confirmarTc, true) }, esTrabajo)
+export const getSustituto = (org: string, id: number, o: OpcionesMoneda = {}) =>
+  read<Sustituto>(org, conQuery(`cfdi/${id}/sustituir`, opcionesQuery(o)), conBloqueantes)
+export const timbrarSustituto = (org: string, id: number, o: OpcionesMoneda = {}, confirmarTc = false) =>
+  write<Trabajo>(org, `cfdi/${id}/sustituir`, { confirmar: true, ...cuerpoMoneda(o, confirmarTc, true) }, esTrabajo)
+export type DocumentoManual = { cfdi_id: number; importe: number }
+export const prepararComplementoManual = (org: string, paymentId: string, documentos: DocumentoManual[], o: OpcionesMoneda = {}) =>
+  previa<Preparado>(org, `cfdi/complemento/preparar/${encodeURIComponent(paymentId)}`, { documentos, ...cuerpoMoneda(o, false, false) }, conBloqueantes)
+export const timbrarComplementoManual = (org: string, paymentId: string, documentos: DocumentoManual[], o: OpcionesMoneda = {}, confirmarTc = false) =>
+  write<Trabajo>(org, 'cfdi/complemento', { payment_id: paymentId, documentos, confirmar: true, ...cuerpoMoneda(o, confirmarTc, false) }, esTrabajo)
+// Llave de la solicitud: la misma si se reintenta el mismo timbrado tras un error de red (repetirla da 409, no duplica).
+export const nuevaSolicitud = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`)
+
+// Importes con 2 decimales y al menos 0.01; la suma no puede pasar del saldo (lo que quede se timbra después).
+export function validarImportes(importes: string[], saldo: number): { error: string | null; total: number; queda: number } {
+  let total = 0
+  for (const [i, s] of importes.entries()) {
+    const v = s.trim()
+    if (!/^\d{1,12}(\.\d{1,2})?$/.test(v) || Number(v) < 0.01) return { error: `Parte ${i + 1}: escribe un importe mayor o igual a 0.01, con hasta 2 decimales.`, total, queda: saldo - total }
+    total = Math.round((total + Number(v)) * 100) / 100
+  }
+  const queda = Math.round((saldo - total) * 100) / 100
+  if (queda < 0) return { error: `Las partes suman ${formatMoney(total)}, más que el saldo por timbrar (${formatMoney(saldo)}).`, total, queda }
+  return { error: null, total, queda }
+}
+// Partes por conceptos: cada línea timbrable en una sola parte; ninguna parte vacía.
+export function partesPorConceptos(asignacion: Record<string, number>, n: number): { partes: string[][]; error: string | null } {
+  const partes: string[][] = Array.from({ length: n }, () => [])
+  for (const [linea, p] of Object.entries(asignacion)) if (p >= 1 && p <= n) partes[p - 1].push(linea)
+  const vacia = partes.findIndex(l => !l.length)
+  return { partes, error: vacia >= 0 ? `La parte ${vacia + 1} no tiene conceptos.` : null }
+}
+export const etiquetaParte = (c: { modo?: string | null; parte?: number | null; partes?: number | null }) =>
+  c.modo === 'agrupada' ? 'Agrupado' : c.parte && c.partes ? `Parte ${c.parte} de ${c.partes}` : c.modo && c.modo !== 'completa' ? MODO_LABEL[c.modo] ?? c.modo : ''
+
 export const cancelarCfdi = (org: string, id: number, motivo: string, sustituto?: string) =>
   write<{ registro?: Cfdi; api?: Record<string, unknown>; en_proceso?: boolean; mensaje?: string }>(org, `cfdi/${id}/cancelar`, { motivo, ...(motivo === '01' ? { sustituto } : {}), confirmar: true }, isObj)
 
@@ -291,12 +458,12 @@ const csv = (head: string[], rows: unknown[][]) => '﻿' + [head, ...rows].map(r
 export function cfdisCsv(rows: Cfdi[]): string {
   return csv(['Serie-folio', 'Tipo', 'Estado', 'Modo prueba', 'Origen', 'Facturas', 'Pago', 'Prebill', 'RFC receptor', 'Total', 'Moneda', 'Método', 'Forma', 'Fecha timbrado', 'UUID', 'Estatus SAT'],
     rows.map(c => [serieFolio(c), TIPO_LABEL[c.tipo] ?? c.tipo, ESTADO_LABEL[c.estado] ?? c.estado, c.prueba ? 'Sí' : '', c.origen === 'interno' ? 'Registro manual' : 'Timbrado en Aptus',
-      (c.documentos ?? []).map(d => d.invoice_number).join(' ') || c.invoice_number || '', c.payment_id ?? '', c.prebill_id ?? '', c.receptor_rfc ?? '',
+      (c.documentos ?? []).map(d => d.invoice_number).join(' ') || (c.facturas ?? []).map(f => f.invoice_number).join(' ') || c.invoice_number || '', c.payment_id ?? '', c.prebill_id ?? '', c.receptor_rfc ?? '',
       c.tipo === 'P' ? '' : c.total ?? '', c.moneda ?? '', c.metodo_pago ?? '', c.forma_pago ?? '', c.fecha_timbrado || c.fecha || '', c.uuid ?? '', c.status_sat ?? '']))
 }
 export function pendientesCsv(rows: Pendiente[]): string {
-  return csv(['Factura', 'Fecha', 'Cliente', 'Prebill', 'Estado en Books', 'Total', 'Saldo', 'Moneda', 'Por qué está aquí', 'Último CFDI'],
-    rows.map(f => [f.invoice_number, f.fecha, f.cliente_nombre, f.prebill_id ?? '', f.status_books, f.total, f.saldo, f.moneda, f.motivo, f.ultimo_cfdi?.estado ? ESTADO_LABEL[f.ultimo_cfdi.estado] ?? f.ultimo_cfdi.estado : '']))
+  return csv(['Factura', 'Fecha', 'Cliente', 'Prebill', 'Estado en Books', 'Total', 'Saldo', 'Moneda', 'Timbrado', 'Por timbrar', 'Por qué está aquí', 'Último CFDI'],
+    rows.map(f => [f.invoice_number, f.fecha, f.cliente_nombre, f.prebill_id ?? '', f.status_books, f.total, f.saldo, f.moneda, f.timbrado ?? 0, f.saldo_por_timbrar ?? f.total, f.motivo, f.ultimo_cfdi?.estado ? ESTADO_LABEL[f.ultimo_cfdi.estado] ?? f.ultimo_cfdi.estado : '']))
 }
 export function pagosCsv(rows: Pago[]): string {
   return csv(['Pago', 'Fecha', 'Cliente', 'Forma de pago', 'Facturas', 'Monto', 'Moneda', 'Error del último intento'],

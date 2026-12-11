@@ -8,8 +8,9 @@ import { cn } from '@/lib/utils'
 import { inputCls, labelCls } from '@/lib/ui'
 import { MENU_URL, screenUrl, EMITIDOS_URL, PAGOS_URL, PENDIENTES_URL } from '@/lib/api'
 import {
-  abrirEnVentana, archivoPath, descargarBlob, ESTADO_CLS, ESTADO_LABEL, formatFecha, formatFechaHora, formatMoney, FUENTE_TC_LABEL, getArchivo, nombreArchivo, RESULTADO_LABEL, validarTcManual,
-  type ArchivoCfdi, type Cancelacion, type Cfdi, type Estado, type FuenteTc, type OpcionesMoneda, type Proveedor, type TipoCambioInfo,
+  abrirEnVentana, archivoPath, descargarBlob, ESTADO_CLS, ESTADO_LABEL, formatFecha, formatFechaHora, formatMoney, FUENTE_TC_LABEL, getArchivo, getRazones, monedasDestino, nombreArchivo,
+  razonKey, RESULTADO_LABEL, usaTipoCambio, validarTcManual,
+  type ArchivoCfdi, type Cancelacion, type Cfdi, type Estado, type FuenteTc, type OpcionesMoneda, type Proveedor, type RazonesCliente, type ReceptorId, type TipoCambioInfo,
 } from '@/lib/cfdi'
 
 export function Encabezado({ icon: Icon, titulo, subtitulo, theme, setTheme, acciones }: {
@@ -148,31 +149,39 @@ export function MonedaTc({ monedaFactura, info, opciones, conMoneda, onCambio, d
 }) {
   const [manual, setManual] = useState(opciones.tipo_cambio ?? '')
   useEffect(() => { setManual(opciones.tipo_cambio ?? '') }, [opciones.tipo_cambio])
-  const extranjera = !!monedaFactura && monedaFactura !== 'MXN'
-  if (!extranjera && !info?.valor) return null
-  const fuente = opciones.tc_fuente ?? info?.fuente ?? 'books'
+  const conTc = usaTipoCambio(monedaFactura, opciones.moneda)
+  if (!conMoneda && !conTc && !info?.valor) return null
+  const moneda = opciones.moneda ?? 'factura'
+  // Una factura en MXN no tiene TC en Books: al pasarla a USD/EUR solo hay FIX de Banxico o manual.
+  const desdeMxn = !monedaFactura || monedaFactura.toUpperCase() === 'MXN'
+  const fuentes: FuenteTc[] = desdeMxn ? ['banxico', 'manual'] : ['books', 'banxico', 'manual']
+  const fuentePedida = opciones.tc_fuente ?? info?.fuente ?? (desdeMxn ? 'banxico' : 'books')
+  const fuente = fuentes.includes(fuentePedida) ? fuentePedida : 'banxico'
   const errManual = fuente === 'manual' ? validarTcManual({ tc_fuente: 'manual', tipo_cambio: manual }) : null
   const seg = (on: boolean) => cn('px-3 h-8 text-xs font-semibold rounded-md border whitespace-nowrap', on ? 'bg-white text-theme-text shadow-sm border-slate-200' : 'text-slate-500 border-transparent hover:bg-theme-light')
   return (
     <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3 space-y-2">
       <div className="flex flex-wrap items-end gap-3">
-        {conMoneda && extranjera && (
+        {conMoneda && (
           <div className="space-y-1"><span className={cn(labelCls, 'block')}>Moneda del CFDI</span>
-            <div role="radiogroup" aria-label="Moneda del CFDI" className="flex gap-1 bg-white p-1 rounded-lg border border-slate-200">
-              <button type="button" role="radio" aria-checked={(opciones.moneda ?? 'factura') === 'factura'} disabled={disabled} className={seg((opciones.moneda ?? 'factura') === 'factura')} onClick={() => onCambio({ ...opciones, moneda: 'factura' })}>{monedaFactura} (la de la factura)</button>
-              <button type="button" role="radio" aria-checked={opciones.moneda === 'mxn'} disabled={disabled} className={seg(opciones.moneda === 'mxn')} onClick={() => onCambio({ ...opciones, moneda: 'mxn' })}>MXN (convertir)</button>
+            <div role="radiogroup" aria-label="Moneda del CFDI" className="flex flex-wrap gap-1 bg-white p-1 rounded-lg border border-slate-200">
+              {monedasDestino(monedaFactura).map(m => (
+                <button key={m.v} type="button" role="radio" aria-checked={moneda === m.v} disabled={disabled} className={seg(moneda === m.v)}
+                  onClick={() => onCambio(m.v === 'factura' && !usaTipoCambio(monedaFactura) ? { ...opciones, moneda: 'factura', tc_fuente: undefined, tipo_cambio: undefined }
+                    : desdeMxn && (!opciones.tc_fuente || opciones.tc_fuente === 'books') ? { ...opciones, moneda: m.v, tc_fuente: 'banxico', tipo_cambio: undefined } : { ...opciones, moneda: m.v })}>{m.label}</button>
+              ))}
             </div>
           </div>
         )}
-        <div className="space-y-1"><span className={cn(labelCls, 'block')}>Tipo de cambio</span>
+        {conTc && <div className="space-y-1"><span className={cn(labelCls, 'block')}>Tipo de cambio</span>
           <div role="radiogroup" aria-label="Fuente del tipo de cambio" className="flex gap-1 bg-white p-1 rounded-lg border border-slate-200">
-            {(['books', 'banxico', 'manual'] as FuenteTc[]).map(f => (
+            {fuentes.map(f => (
               <button key={f} type="button" role="radio" aria-checked={fuente === f} disabled={disabled} className={seg(fuente === f)}
                 onClick={() => { if (f === 'manual') onCambio({ ...opciones, tc_fuente: 'manual', tipo_cambio: manual || String(info?.valor ?? '') }); else onCambio({ ...opciones, tc_fuente: f, tipo_cambio: undefined }) }}>{FUENTE_TC_LABEL[f]}</button>
             ))}
           </div>
-        </div>
-        {fuente === 'manual' && (
+        </div>}
+        {conTc && fuente === 'manual' && (
           <form className="flex items-end gap-2" onSubmit={e => { e.preventDefault(); if (!errManual) onCambio({ ...opciones, tc_fuente: 'manual', tipo_cambio: manual }) }}>
             <label className="space-y-1"><span className={cn(labelCls, 'block')}>Valor</span>
               <Input inputMode="decimal" className={cn(inputCls, 'w-28 text-right')} value={manual} onChange={e => setManual(e.target.value)} aria-label="Tipo de cambio manual" /></label>
@@ -181,13 +190,14 @@ export function MonedaTc({ monedaFactura, info, opciones, conMoneda, onCambio, d
         )}
       </div>
       {errManual && <p role="alert" className="text-[11px] text-red-700">{errManual}</p>}
-      {info && (
+      {conTc && info && (
         <p className="text-[11px] text-slate-600">
           Usado: <b className="tabular-nums">{info.valor != null ? info.valor : '—'}</b> ({FUENTE_TC_LABEL[info.fuente] ?? info.fuente}{info.fecha_pago ? `, pago del ${formatFecha(info.fecha_pago)}` : ''})
           {' · '}Books: {info.books ?? '—'}
           {' · '}FIX Banxico: {info.banxico ? `${info.banxico.tipo_cambio} (${formatFecha(info.banxico.fecha_fix)})` : info.banxico_error ? 'no disponible' : '—'}
           {info.desviacion_vs_fix_pct != null && <> · <span className={cn(Math.abs(info.desviacion_vs_fix_pct) > 10 ? 'text-red-700 font-semibold' : '')}>{info.desviacion_vs_fix_pct}% contra el FIX</span></>}
           {info.banxico?.rango_aceptado?.maximo != null && <span className="text-slate-400"> · el SAT acepta hasta {formatMoney(info.banxico.rango_aceptado.maximo)}</span>}
+          {info.valor != null && /\.\d{5,}$/.test(String(info.valor)) && <span className="text-amber-700"> · el PDF lo imprime con 4 decimales (el XML lleva el exacto)</span>}
         </p>
       )}
     </div>
@@ -195,3 +205,61 @@ export function MonedaTc({ monedaFactura, info, opciones, conMoneda, onCambio, d
 }
 
 export const urlEmitido = (c: Pick<Cfdi, 'id'>) => screenUrl(EMITIDOS_URL, { cfdi_id: c.id })
+
+// Receptor del CFDI: el cliente padre (datos de Books) o una de sus razones sociales hijas. El CFDI sigue
+// ligado al cliente padre; solo cambia a quién se expide. Se administran en Configuración → Tarifas y clientes.
+export function SelectorReceptor({ org, clienteId, value, onCambio, disabled, etiqueta = 'Receptor del CFDI', compacto }: {
+  org: string; clienteId?: string | null; value: ReceptorId | undefined; onCambio: (v: ReceptorId | undefined) => void; disabled?: boolean; etiqueta?: string; compacto?: boolean
+}) {
+  const [datos, setDatos] = useState<{ r: RazonesCliente | null; error: string; cargando: boolean }>({ r: null, error: '', cargando: false })
+  useEffect(() => {
+    if (!clienteId) { setDatos({ r: null, error: '', cargando: false }); return }
+    let vivo = true
+    setDatos({ r: null, error: '', cargando: true })
+    getRazones(org, clienteId).then(r => { if (vivo) setDatos({ r, error: '', cargando: false }) })
+      .catch(e => { if (vivo) setDatos({ r: null, error: e instanceof Error ? e.message : 'No se pudieron cargar las razones sociales.', cargando: false }) })
+    return () => { vivo = false }
+  }, [org, clienteId])
+  const r = datos.r
+  if (!clienteId) return null
+  const omision = r ? (r.receptor_omision === 'principal' ? 'principal' : r.receptor_omision) : undefined
+  const actual = value ?? omision
+  const elegida = r?.razones.find(x => razonKey(x) === actual)
+  const val = elegida?.validacion
+  return (
+    <div className={cn('space-y-1', !compacto && 'rounded-lg border border-slate-200 bg-slate-50/60 p-3')}>
+      <label className="block space-y-1">
+        <span className={cn(labelCls, 'block')}>{etiqueta}</span>
+        <select className={cn(inputCls, 'w-full h-9 bg-white text-xs')} disabled={disabled || datos.cargando || !r} value={actual === undefined ? '' : String(actual)}
+          onChange={e => { const v = e.target.value; onCambio(v === 'principal' ? 'principal' : v ? Number(v) : undefined) }}>
+          {datos.cargando && <option value="">Cargando razones sociales…</option>}
+          {r?.razones.map(x => (
+            <option key={String(razonKey(x))} value={String(razonKey(x))}>
+              {x.principal ? 'Cliente padre: ' : ''}{x.nombre}{x.rfc ? ` · ${x.rfc}` : ' · sin RFC'}{razonKey(x) === omision ? ' (por omisión)' : ''}{x.validacion && x.validacion.estado !== 'lista' ? ` · ${x.validacion.estado}` : ''}
+            </option>
+          ))}
+        </select>
+      </label>
+      {datos.error && <p role="alert" className="text-[11px] text-red-700">{datos.error}</p>}
+      {r && r.razones.length === 1 && !compacto && <p className="text-[11px] text-slate-500">Este cliente no tiene razones sociales hijas. Se dan de alta en Configuración → Tarifas y clientes → Razones sociales.</p>}
+      {elegida && !elegida.principal && !compacto && <p className="text-[11px] text-slate-600">El CFDI se expide a esta razón social y sigue ligado al cliente <b>{r?.cliente.nombre}</b>.</p>}
+      {val && val.estado !== 'lista' && !compacto && <p className="text-[11px] text-amber-800">{val.estado === 'incompleta' ? 'Faltan datos' : 'Datos inválidos'}{val.faltan?.length ? `: ${val.faltan.join(', ')}` : ''}{val.bloqueantes?.length ? `. ${val.bloqueantes.join(' ')}` : ''}</p>}
+    </div>
+  )
+}
+
+// Bloqueantes (rojo) y avisos (ámbar) de una vista previa.
+export function Mensajes({ bloqueantes, avisos, titulo = 'No se puede timbrar todavía:', ayuda }: { bloqueantes?: string[]; avisos?: string[]; titulo?: string; ayuda?: ReactNode }) {
+  return (
+    <>
+      {!!bloqueantes?.length && (
+        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-700 space-y-1">
+          <p className="font-semibold flex items-center gap-1.5"><AlertTriangle className="w-3.5 h-3.5" />{titulo}</p>
+          <ul className="list-disc pl-5 space-y-0.5">{bloqueantes.map(b => <li key={b}>{b}</li>)}</ul>
+          {ayuda && <p className="text-[11px] text-red-600">{ayuda}</p>}
+        </div>
+      )}
+      {!!avisos?.length && <ul className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900 list-disc pl-6 space-y-0.5">{avisos.map(a => <li key={a}>{a}</li>)}</ul>}
+    </>
+  )
+}

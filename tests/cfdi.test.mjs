@@ -113,7 +113,68 @@ test('CSV: CFDI emitidos, facturas por timbrar y pagos por complementar', () => 
   assert.equal(c[1], 'A-4,Ingreso,Vigente,Sí,Timbrado en Aptus,INV-000874,,14,XIA190128J61,11600,MXN,PUE,03,2026-12-01T10:00:00,U-1,Vigente')
   assert.equal(c[2], 'P-1,Complemento de pago,Vigente,,Timbrado en Aptus,INV-1 INV-2,99,,,,XXX,,,,,')
   const p = lineas(lib.pendientesCsv([{ invoice_number: 'INV-000875', fecha: '2026-12-03', cliente_nombre: 'Cliente, de Prueba', prebill_id: 15, status_books: 'paid', total: 500, saldo: 0, moneda: 'MXN', motivo: 'Pagada sin CFDI', ultimo_cfdi: { estado: 'cancelado' } }]))
-  assert.equal(p[1], 'INV-000875,2026-12-03,"Cliente, de Prueba",15,paid,500,0,MXN,Pagada sin CFDI,Cancelado')
+  assert.equal(p[1], 'INV-000875,2026-12-03,"Cliente, de Prueba",15,paid,500,0,MXN,0,500,Pagada sin CFDI,Cancelado')
   const g = lineas(lib.pagosCsv([{ payment_number: '7', fecha: '2026-12-04', cliente_nombre: 'X', forma_pago: '03', documentos: [{ invoice_number: 'INV-1' }], monto: 100, moneda: 'MXN', error_ultimo_intento: '=fallo' }]))
   assert.equal(g[1], "7,2026-12-04,X,03,INV-1,100,MXN,'=fallo")
+})
+
+test('fase 3: monedas, importes, partes por conceptos y trabajos', () => {
+  assert.deepEqual(lib.monedasDestino('MXN').map(m => m.v), ['factura', 'usd', 'eur'])
+  assert.deepEqual(lib.monedasDestino('USD').map(m => m.v), ['factura', 'mxn'])
+  assert.deepEqual(lib.monedasDestino('EUR').map(m => m.v), ['factura', 'mxn'])
+  assert.equal(lib.usaTipoCambio('MXN', 'factura'), false)
+  assert.equal(lib.usaTipoCambio('MXN', 'usd'), true)
+  assert.equal(lib.usaTipoCambio('USD'), true)
+
+  assert.deepEqual(lib.validarImportes(['232', '100.50'], 580), { error: null, total: 332.5, queda: 247.5 })
+  assert.match(lib.validarImportes(['300', '300'], 580).error, /más que el saldo/)
+  assert.match(lib.validarImportes(['0'], 580).error, /Parte 1/)
+  assert.match(lib.validarImportes(['1', '1.234'], 580).error, /Parte 2/)
+  assert.equal(lib.validarImportes(['0.1', '0.2'], 0.3).queda, 0)
+
+  assert.deepEqual(lib.partesPorConceptos({ a: 1, b: 2, c: 1 }, 2), { partes: [['a', 'c'], ['b']], error: null })
+  assert.equal(lib.partesPorConceptos({ a: 1, b: 1 }, 2).error, 'La parte 2 no tiene conceptos.')
+
+  assert.deepEqual(lib.idsDeTrabajo({ cfdi_ids: [5, 6], estado: 'timbrando' }), [5, 6])
+  assert.deepEqual(lib.idsDeTrabajo({ cfdi_id: 9, estado: 'timbrando' }), [9])
+  assert.deepEqual(lib.idsDeTrabajo({ complementos: [{ cfdi_id: 3 }, { cfdi_id: 4 }], estado: 'timbrando' }), [3, 4])
+  assert.equal(lib.etiquetaParte({ modo: 'por_importe', parte: 1, partes: 2 }), 'Parte 1 de 2')
+  assert.equal(lib.etiquetaParte({ modo: 'agrupada' }), 'Agrupado')
+  assert.equal(lib.etiquetaParte({ modo: 'completa' }), '')
+  assert.equal(lib.opcionesQuery({ receptor_id: 3, moneda: 'usd', tc_fuente: 'banxico' }), 'receptor_id=3&moneda=usd&tc_fuente=banxico')
+  assert.equal(lib.opcionesQuery({ receptor_id: 'principal' }, { conMoneda: false }), '')
+})
+
+test('fase 3: cuerpos de división, agrupado, sustituto y razones sociales', async () => {
+  const original = globalThis.fetch
+  try {
+    const reqs = []
+    globalThis.fetch = async (u, o = {}) => {
+      reqs.push([u, o.method ?? 'GET', o.body ?? null])
+      const body = /timbrar|sustituir$/.test(u) && o.method === 'POST' ? { cfdi_ids: [5, 6], estado: 'timbrando' } : /razones/.test(u) ? { razones: [] } : { bloqueantes: [], partes: [], facturas: [] }
+      return new Response(JSON.stringify(body), { status: 200 })
+    }
+    await lib.prepararDivision('1', '99', { partes: [{ importe: 232, receptor_id: 2 }, { importe: 348 }] }, { moneda: 'usd', tc_fuente: 'banxico' })
+    await lib.timbrarDivision('1', '99', { agrupar: 'concepto' }, { receptor_id: 'principal' }, true, 'sol-12345678')
+    await lib.prepararAgrupado('1', ['7', '8'], true, { receptor_id: 4 })
+    await lib.timbrarAgrupado('1', ['7', '8'], false, {}, false, 'sol-abcdefgh')
+    await lib.getSustituto('1', 9, { receptor_id: 2 })
+    await lib.timbrarSustituto('1', 9, { moneda: 'mxn' })
+    await lib.getRazones('1', '446794000018976759')
+    await lib.prepararComplementoManual('1', '183', [{ cfdi_id: 2, importe: 10 }])
+    assert.deepEqual(reqs, [
+      ['/api/1/cfdi/preparar-division', 'POST', '{"invoice_id":"99","partes":[{"importe":232,"receptor_id":2},{"importe":348}],"moneda":"usd","tc_fuente":"banxico"}'],
+      ['/api/1/cfdi/timbrar', 'POST', '{"invoice_id":"99","agrupar":"concepto","solicitud_id":"sol-12345678","confirmar":true,"receptor_id":"principal","confirmar_tipo_cambio":true}'],
+      ['/api/1/cfdi/preparar-agrupado', 'POST', '{"invoice_ids":["7","8"],"consolidar":true,"receptor_id":4}'],
+      ['/api/1/cfdi/timbrar', 'POST', '{"agrupado":{"invoice_ids":["7","8"],"consolidar":false,"solicitud_id":"sol-abcdefgh"},"confirmar":true}'],
+      ['/api/1/cfdi/9/sustituir?receptor_id=2', 'GET', null],
+      ['/api/1/cfdi/9/sustituir', 'POST', '{"confirmar":true,"moneda":"mxn"}'],
+      ['/api/1/clientes/446794000018976759/razones-sociales?activa=1', 'GET', null],
+      ['/api/1/cfdi/complemento/preparar/183', 'POST', '{"documentos":[{"cfdi_id":2,"importe":10}]}'],
+    ])
+    // Una vista previa caída no es un resultado incierto; un timbrado sí.
+    globalThis.fetch = async () => { throw new TypeError('red') }
+    await assert.rejects(lib.prepararAgrupado('1', ['7', '8'], false), e => !e.uncertain && /conexión/.test(e.message))
+    await assert.rejects(lib.timbrarAgrupado('1', ['7', '8'], false), e => e.uncertain === true)
+  } finally { globalThis.fetch = original }
 })

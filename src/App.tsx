@@ -1,17 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 import 'animate.css'
 import { Toaster, toast } from 'sonner'
-import { AlertTriangle, CheckCircle2, ExternalLink, FileCheck2, HandCoins, Info, Loader2, RefreshCw, Stamp } from 'lucide-react'
+import { CheckCircle2, HandCoins, Info, Loader2, RefreshCw, Stamp } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import { BotonCsv, BotonPdf, EncabezadoImpresion } from '@/components/Exportar'
 import { Button } from '@/components/ui/button'
 import { StatusModal, type StatusModalType } from '@/components/StatusModal'
-import { Archivos, AvisoProveedor, Encabezado, EstadoBadge, MonedaTc, NavCfdi, urlEmitido } from '@/components/Comun'
+import { AvisoProveedor, Encabezado, EstadoBadge, Mensajes, MonedaTc, NavCfdi, urlEmitido } from '@/components/Comun'
+import { ResultadoCfdis } from '@/components/Fase3'
+import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
-import { gradientBtnCls, useTheme } from '@/lib/ui'
+import { gradientBtnCls, inputCls, useTheme } from '@/lib/ui'
 import {
-  cfdisCsv, esperarTrabajo, formatFecha, formatMoney, getCfdis, getPagos, pagosCsv, getProveedor, prepararComplemento, serieFolio, timbrarComplemento,
-  type Cfdi, type OpcionesMoneda, type Pago, type Preparado, type Proveedor,
+  cfdisCsv, esperarTrabajo, etiquetaParte, formatFecha, formatMoney, getCfdis, getPagos, idsDeTrabajo, pagosCsv, getProveedor, prepararComplemento, prepararComplementoManual, serieFolio,
+  timbrarComplemento, timbrarComplementoManual,
+  type Cfdi, type DocumentoManual, type OpcionesMoneda, type Pago, type Preparado, type Proveedor,
 } from '@/lib/cfdi'
 
 type Modal = { isOpen: boolean; type: StatusModalType; title: string; message: string }
@@ -41,22 +44,30 @@ function App() {
 
   const [sel, setSel] = useState<string | null>(null)
   const [prep, setPrep] = useState<{ data: Preparado | null; loading: boolean; error: string }>({ data: null, loading: false, error: '' })
-  const [resultado, setResultado] = useState<Cfdi | null>(null)
+  const [resultado, setResultado] = useState<Cfdi[]>([])
+  // Reparto manual del pago entre los CFDI de cada factura (cuando una factura tiene varios CFDI).
+  const [manual, setManual] = useState<Record<number, string> | null>(null)
+  const documentosManual = (): DocumentoManual[] | null => manual && Object.entries(manual).map(([id, v]) => ({ cfdi_id: Number(id), importe: Number(v) }))
   const detalleRef = useRef<HTMLDivElement>(null)
   const [opts, setOpts] = useState<OpcionesMoneda>({})
   const [confirmarTc, setConfirmarTc] = useState(false)
-  const cargar = async (paymentId: string, o: OpcionesMoneda) => {
+  const cargar = async (paymentId: string, o: OpcionesMoneda, docs: DocumentoManual[] | null = null) => {
     if (!org) return
     setPrep(x => ({ data: x.data, loading: true, error: '' }))
-    try { setPrep({ data: await prepararComplemento(org, paymentId, o), loading: false, error: '' }) }
+    try { setPrep({ data: docs ? await prepararComplementoManual(org, paymentId, docs, o) : await prepararComplemento(org, paymentId, o), loading: false, error: '' }) }
     catch (e) { setPrep({ data: null, loading: false, error: e instanceof Error ? e.message : 'No se pudo preparar el complemento.' }) }
   }
   const elegir = async (p: Pago) => {
-    setSel(p.payment_id); setResultado(null); setOpts({}); setConfirmarTc(false); setPrep({ data: null, loading: true, error: '' })
+    setSel(p.payment_id); setResultado([]); setManual(null); setOpts({}); setConfirmarTc(false); setPrep({ data: null, loading: true, error: '' })
     setTimeout(() => detalleRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
     await cargar(p.payment_id, {})
   }
-  const cambiarTc = (o: OpcionesMoneda) => { const limpio = { tc_fuente: o.tc_fuente, tipo_cambio: o.tipo_cambio }; setOpts(limpio); setConfirmarTc(false); if (sel) void cargar(sel, limpio) }
+  const cambiarTc = (o: OpcionesMoneda) => { const limpio = { tc_fuente: o.tc_fuente, tipo_cambio: o.tipo_cambio }; setOpts(limpio); setConfirmarTc(false); if (sel) void cargar(sel, limpio, documentosManual()) }
+  const errorManual = (() => {
+    if (!manual) return null
+    for (const v of Object.values(manual)) if (!/^\d{1,12}(\.\d{1,2})?$/.test(v.trim()) || Number(v) < 0.01) return 'Cada importe debe ser mayor o igual a 0.01, con hasta 2 decimales.'
+    return null
+  })()
 
   const [timbrando, setTimbrando] = useState(false)
   const busy = useRef(false)
@@ -65,15 +76,21 @@ function App() {
     const d = prep.data
     if (!org || !sel || !d?.puede_timbrar || busy.current) return
     if (d.requiere_confirmar_tipo_cambio && !confirmarTc) return
-    if (!window.confirm(`¿Timbrar el complemento de pago ${pago?.payment_number ?? ''} por ${formatMoney(d.monto ?? pago?.monto, d.moneda)}?\n\nFacturas: ${(d.documentos ?? []).map(x => x.invoice_number).join(', ')}\n\nModo prueba: no existe ante el SAT.`)) return
+    const varios = (d.complementos?.length ?? 0) > 1
+    const detalle = varios ? d.complementos!.map(x => `  ${x.folio ?? ''}: ${formatMoney(x.monto, d.moneda)} a ${x.receptor?.nombre ?? '—'} (${x.receptor?.rfc ?? 'sin RFC'})`).join('\n') : `Facturas: ${(d.documentos ?? []).map(x => x.invoice_number).join(', ')}`
+    if (!window.confirm(`¿Timbrar ${varios ? `${d.complementos!.length} complementos` : 'el complemento'} del pago ${pago?.payment_number ?? ''} por ${formatMoney(d.monto_total ?? d.monto ?? pago?.monto, d.moneda)}?\n\n${detalle}\n\nModo prueba: no existe ante el SAT.`)) return
     busy.current = true; setTimbrando(true)
     try {
-      const t = await timbrarComplemento(org, sel, opts, confirmarTc)
-      const c = await esperarTrabajo(org, t.cfdi_id)
-      setResultado(c)
-      if (c.estado === 'vigente') toast.success(`Complemento timbrado: ${c.uuid}`)
-      else if (c.estado === 'timbrando') setModal({ isOpen: true, type: 'warning', title: 'Sigue timbrando', message: 'El servicio sigue trabajando. Revisa en unos minutos en "CFDI emitidos"; no lo vuelvas a timbrar.' })
-      else setModal({ isOpen: true, type: 'error', title: 'No se timbró', message: c.error || 'El servicio no pudo timbrar el complemento.' })
+      const docs = documentosManual()
+      const t = docs ? await timbrarComplementoManual(org, sel, docs, opts, confirmarTc) : await timbrarComplemento(org, sel, opts, confirmarTc)
+      const ids = idsDeTrabajo(t)
+      const res: Cfdi[] = []
+      const finales = await Promise.all(ids.map((id, i) => esperarTrabajo(org, id, { onTick: c => { res[i] = c; setResultado(res.filter(Boolean)) } })))
+      setResultado(finales)
+      const conError = finales.filter(c => c.estado === 'error')
+      if (finales.every(c => c.estado === 'vigente')) toast.success(finales.length === 1 ? `Complemento timbrado: ${finales[0].uuid}` : `${finales.length} complementos timbrados`)
+      else if (finales.some(c => c.estado === 'timbrando')) setModal({ isOpen: true, type: 'warning', title: 'Sigue timbrando', message: 'El servicio sigue trabajando. Revisa en unos minutos en "CFDI emitidos"; no lo vuelvas a timbrar.' })
+      else setModal({ isOpen: true, type: 'error', title: 'No se timbró', message: conError.map(c => [c.error, ...(c.bloqueantes ?? [])].filter(Boolean).join(' ')).join('\n') || 'El servicio no pudo timbrar el complemento.' })
       void load()
     } catch (e) {
       const incierto = (e as { uncertain?: boolean })?.uncertain
@@ -118,7 +135,9 @@ function App() {
                         <tr key={p.payment_id} onClick={() => void elegir(p)} className={cn('cursor-pointer align-top hover:bg-theme-light/50', sel === p.payment_id && 'bg-theme-light')}>
                           <td className="py-2 pr-3 whitespace-nowrap"><span className="font-semibold">#{p.payment_number}</span><span className="block text-[10px] text-slate-500">{formatFecha(p.fecha)} · forma {p.forma_pago || '—'}</span></td>
                           <td className="py-2 pr-3">{p.cliente_nombre}{p.error_ultimo_intento && <span className="block text-[10px] text-red-600">{p.error_ultimo_intento}</span>}</td>
-                          <td className="py-2 pr-3">{p.documentos.map(x => x.invoice_number).join(', ')}</td>
+                          <td className="py-2 pr-3">{p.documentos.map(x => x.invoice_number).join(', ')}
+                            {p.documentos.some(x => (x.cfdi?.length ?? 0) > 1) && <span className="block text-[10px] text-slate-500">factura con varios CFDI</span>}
+                            {(p.complementos_necesarios ?? 1) > 1 && <span className="block text-[10px] text-amber-700">{p.complementos_necesarios} complementos (un receptor distinto por CFDI)</span>}</td>
                           <td className={cn(num, 'py-2')}>{formatMoney(p.monto, p.moneda)}</td>
                         </tr>
                       ))}
@@ -155,22 +174,10 @@ function App() {
                 <div className="space-y-4">
                   <div className="flex flex-wrap justify-between gap-2">
                     <div><h2 className="text-lg font-bold">Pago #{pago?.payment_number}</h2><p className="text-xs text-slate-500">{pago?.cliente_nombre} · {formatFecha(pago?.fecha)} · forma {d.forma_pago || pago?.forma_pago}</p></div>
-                    <div className="text-right"><p className="text-[11px] text-slate-500">Monto</p><p className="text-xl font-bold tabular-nums">{formatMoney(d.monto ?? pago?.monto, d.moneda)}</p></div>
+                    <div className="text-right"><p className="text-[11px] text-slate-500">Monto</p><p className="text-xl font-bold tabular-nums">{formatMoney(d.monto_total ?? d.monto ?? pago?.monto, d.moneda)}</p></div>
                   </div>
-                  {resultado?.estado === 'vigente' && (
-                    <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 space-y-2">
-                      <p className="text-sm text-emerald-800 flex items-center gap-1.5"><FileCheck2 className="w-4 h-4" />Timbrado: <b>{serieFolio(resultado)}</b> · <span className="font-mono text-xs">{resultado.uuid}</span></p>
-                      {org && <Archivos org={org} c={resultado} />}
-                      <a href={urlEmitido(resultado)} className="inline-flex items-center gap-1 text-xs text-theme-text underline"><ExternalLink className="w-3 h-3" />Ver en CFDI emitidos</a>
-                    </div>
-                  )}
-                  {!!d.bloqueantes.length && (
-                    <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-700">
-                      <p className="font-semibold flex items-center gap-1.5"><AlertTriangle className="w-3.5 h-3.5" />No se puede timbrar todavía:</p>
-                      <ul className="list-disc pl-5">{d.bloqueantes.map(b => <li key={b}>{b}</li>)}</ul>
-                    </div>
-                  )}
-                  {(() => { const avisos = d.avisos.filter(a => !(d.requiere_confirmar_tipo_cambio && /REVISA EL TIPO DE CAMBIO/i.test(a))); return !!avisos.length && <ul className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900 list-disc pl-6">{avisos.map(a => <li key={a}>{a}</li>)}</ul> })()}
+                  {org && <ResultadoCfdis org={org} cfdis={resultado} />}
+                  <Mensajes bloqueantes={d.bloqueantes} avisos={d.avisos.filter(a => !(d.requiere_confirmar_tipo_cambio && /REVISA EL TIPO DE CAMBIO/i.test(a)))} />
                   {d.tipo_cambio_info && (
                     <MonedaTc monedaFactura={pago?.moneda} info={d.tipo_cambio_info} opciones={{ tc_fuente: opts.tc_fuente ?? d.opciones?.tc_fuente, tipo_cambio: opts.tipo_cambio }}
                       conMoneda={false} onCambio={cambiarTc} disabled={prep.loading || timbrando} />
@@ -185,17 +192,54 @@ function App() {
                     <table className="w-full min-w-[520px] text-xs">
                       <thead><tr className="border-b border-slate-200"><th className={th}>Factura (CFDI PPD)</th><th className={cn(th, 'text-right')}>Parcialidad</th><th className={cn(th, 'text-right')}>Saldo anterior</th><th className={cn(th, 'text-right')}>Pagado</th><th className={cn(th, 'text-right')}>Saldo</th></tr></thead>
                       <tbody className="divide-y divide-slate-100">
-                        {(d.documentos ?? []).map(x => (
-                          <tr key={x.invoice_id} className="align-top"><td className="py-1.5 pr-3">{x.invoice_number}{x.moneda_dr && <span className="ml-1 text-[10px] text-slate-500">{x.moneda_dr}{x.equivalencia && x.equivalencia !== 1 ? ` · equivalencia ${x.equivalencia}` : ''}</span>}<span className="block font-mono text-[10px] text-slate-500">{x.uuid || 'sin CFDI'}</span></td>
+                        {(d.separado && d.complementos?.length ? d.complementos.flatMap(k => k.documentos) : d.documentos ?? []).map(x => (
+                          <tr key={`${x.cfdi_id ?? x.invoice_id}`} className="align-top"><td className="py-1.5 pr-3">{x.invoice_number}{x.moneda_dr && <span className="ml-1 text-[10px] text-slate-500">{x.moneda_dr}{x.equivalencia && x.equivalencia !== 1 ? ` · equivalencia ${x.equivalencia}` : ''}</span>}<span className="block font-mono text-[10px] text-slate-500">{x.uuid || 'sin CFDI'}</span>
+                            {(etiquetaParte(x) || (x.facturas?.length ?? 0) > 1) && <span className="block text-[10px] text-slate-500">{etiquetaParte(x)}{(x.facturas?.length ?? 0) > 1 ? ` · ${x.facturas!.map(ff => `${ff.invoice_number} ${formatMoney(ff.importe)}`).join(', ')}` : ''}</span>}</td>
                             <td className={cn(num, 'pr-3')}>{x.num_parcialidad ?? '—'}</td><td className={cn(num, 'pr-3')}>{formatMoney(x.saldo_anterior)}</td><td className={cn(num, 'pr-3')}>{formatMoney(x.importe_pagado ?? x.aplicado)}</td><td className={num}>{formatMoney(x.saldo_insoluto)}</td></tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
-                  {d.receptor && <p className="text-xs text-slate-600">Receptor: {d.receptor.nombre} · {d.receptor.rfc || <span className="text-red-600">sin RFC</span>} · régimen {d.receptor.regimen_fiscal || '—'} · CP {d.receptor.cp || '—'}</p>}
+                  {!!d.reparto?.some(r => r.cfdi.length > 1) && (
+                    <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-semibold text-slate-700">Reparto del pago entre los CFDI de cada factura</p>
+                        {manual ? <button type="button" className="text-xs underline text-slate-600" onClick={() => { setManual(null); if (sel) void cargar(sel, opts) }}>Volver al reparto automático</button>
+                          : <button type="button" className="text-xs underline text-theme-text" onClick={() => setManual(Object.fromEntries(d.reparto!.flatMap(r => r.cfdi.map(x => [x.cfdi_id, x.importe.toFixed(2)]))))}>Ajustar a mano</button>}
+                      </div>
+                      <table className="w-full text-xs">
+                        <tbody className="divide-y divide-slate-100">
+                          {d.reparto!.map(r => r.cfdi.map((x, i) => (
+                            <tr key={x.cfdi_id}>
+                              <td className="py-1 pr-3">{i === 0 ? <><b>{r.invoice_number}</b> <span className="text-slate-500">aplicado {formatMoney(r.aplicado)}</span></> : null}</td>
+                              <td className="py-1 pr-3">{x.parte ? `Parte ${x.parte}` : etiquetaParte(x) || 'CFDI'} <span className="font-mono text-[10px] text-slate-500">{x.uuid?.slice(0, 8)}</span></td>
+                              <td className={cn(num, 'py-1')}>{manual ? <Input inputMode="decimal" aria-label={`Importe al CFDI ${x.cfdi_id}`} className={cn(inputCls, 'h-7 w-28 text-right ml-auto')} value={manual[x.cfdi_id] ?? ''}
+                                onChange={e => { const v = e.target.value; setManual(m => ({ ...(m ?? {}), [x.cfdi_id]: v })) }} /> : formatMoney(x.importe)}</td>
+                            </tr>
+                          )))}
+                        </tbody>
+                      </table>
+                      {manual && (
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                          {errorManual && <p role="alert" className="text-[11px] text-red-700 mr-auto">{errorManual}</p>}
+                          <Button variant="outline" size="sm" className="h-8 border-slate-200" disabled={!!errorManual || prep.loading} onClick={() => { const docs = documentosManual(); if (sel && docs) void cargar(sel, opts, docs) }}>Recalcular con este reparto</Button>
+                        </div>
+                      )}
+                      <p className="text-[11px] text-slate-500">Cada importe va al CFDI de esa parte; deben sumar lo aplicado a cada factura.</p>
+                    </div>
+                  )}
+                  {d.separado && !!d.complementos?.length && (
+                    <div className="space-y-1">
+                      <p className="text-xs font-semibold text-slate-700">Se timbran {d.complementos.length} complementos, uno por receptor:</p>
+                      <ul className="text-xs text-slate-600 space-y-0.5">{d.complementos.map(x => (
+                        <li key={x.complemento} className="flex flex-wrap justify-between gap-2"><span>Folio <span className="font-mono">{x.folio ?? '—'}</span> · {x.receptor?.nombre} · {x.receptor?.rfc || 'sin RFC'} · {x.documentos.map(dd => dd.invoice_number).join(', ')}</span><span className="tabular-nums">{formatMoney(x.monto, d.moneda)}</span></li>
+                      ))}</ul>
+                    </div>
+                  )}
+                  {d.receptor && !d.separado && <p className="text-xs text-slate-600">Receptor: {d.receptor.nombre} · {d.receptor.rfc || <span className="text-red-600">sin RFC</span>} · régimen {d.receptor.regimen_fiscal || '—'} · CP {d.receptor.cp || '—'}</p>}
                   <div className="flex justify-end border-t border-slate-100 pt-3">
-                    <Button className={cn('h-10 gap-1.5 border-0', gradientBtnCls)} disabled={!d.puede_timbrar || !puedeTimbrar || timbrando || prep.loading || resultado?.estado === 'vigente' || (!!d.requiere_confirmar_tipo_cambio && !confirmarTc)} onClick={() => void timbrar()}>
-                      {timbrando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Stamp className="w-4 h-4" />}Timbrar complemento
+                    <Button className={cn('h-10 gap-1.5 border-0', gradientBtnCls)} disabled={!d.puede_timbrar || !puedeTimbrar || timbrando || prep.loading || resultado.some(c => c.estado === 'vigente') || !!errorManual || (!!d.requiere_confirmar_tipo_cambio && !confirmarTc)} onClick={() => void timbrar()}>
+                      {timbrando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Stamp className="w-4 h-4" />}{(d.complementos?.length ?? 0) > 1 ? `Timbrar ${d.complementos!.length} complementos` : 'Timbrar complemento'}
                     </Button>
                   </div>
                   {timbrando && <p role="status" className="text-xs text-slate-600 text-right">Timbrando… puede tardar hasta 2 minutos; no cierres esta pantalla.</p>}
