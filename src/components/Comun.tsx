@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { AlertTriangle, CloudUpload, Download, ExternalLink, FlaskConical, Paperclip, RefreshCw, Trash2 } from 'lucide-react'
+import { AlertTriangle, CloudUpload, Download, ExternalLink, FilterX, FlaskConical, Paperclip, RefreshCw, Search, Trash2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ThemeMenu } from '@/components/ThemeMenu'
@@ -10,7 +10,7 @@ import { MENU_URL, screenUrl, EMITIDOS_URL, PAGOS_URL, PENDIENTES_URL } from '@/
 import {
   abrirEnVentana, adjuntarCfdi, ADJUNTO_LABEL, archivoPath, cuentaAdjuntos, destinoAdjunto, ESTADO_ADJUNTO_LABEL, quitarAdjuntos, descargarBlob, ESTADO_CLS, ESTADO_LABEL, formatFecha, formatFechaHora, formatMoney, FUENTE_TC_LABEL, getArchivo, getRazones, monedasDestino, nombreArchivo,
   razonKey, RESULTADO_LABEL, usaTipoCambio, validarTcManual,
-  type ArchivoCfdi, type Cancelacion, type Cfdi, type Estado, type FuenteTc, type OpcionesMoneda, type Proveedor, type RazonesCliente, type ReceptorId, type TipoCambioInfo,
+  type ArchivoCfdi, type Cancelacion, type FiltroCfdi, type Cfdi, type Estado, type FuenteTc, type OpcionesMoneda, type Proveedor, type RazonesCliente, type ReceptorId, type TipoCambioInfo,
 } from '@/lib/cfdi'
 
 export function Encabezado({ icon: Icon, titulo, subtitulo, theme, setTheme, acciones }: {
@@ -43,11 +43,13 @@ export function Encabezado({ icon: Icon, titulo, subtitulo, theme, setTheme, acc
 }
 
 // Pestañas entre las tres pantallas del proyecto (cada una es su propia Slate).
-export function NavCfdi({ actual }: { actual: 'pendientes' | 'emitidos' | 'pagos' }) {
+// "Saldos" es una vista de la pantalla CFDI emitidos (?vista=saldos).
+export function NavCfdi({ actual }: { actual: 'pendientes' | 'emitidos' | 'pagos' | 'saldos' }) {
   const items = [
     { id: 'pendientes', label: 'Por timbrar', href: screenUrl(PENDIENTES_URL, {}) },
     { id: 'emitidos', label: 'CFDI emitidos', href: screenUrl(EMITIDOS_URL, {}) },
     { id: 'pagos', label: 'Complementos de pago', href: screenUrl(PAGOS_URL, {}) },
+    { id: 'saldos', label: 'Saldos de CFDI', href: screenUrl(EMITIDOS_URL, { vista: 'saldos' }) },
   ] as const
   return (
     <nav aria-label="Secciones de CFDI" className="relative z-10 mb-4 print:hidden flex gap-1 bg-slate-50 p-1 rounded-xl border border-slate-200 w-max max-w-full overflow-x-auto">
@@ -190,6 +192,41 @@ export function AdjuntosBooks({ org, c, puedeEscribir, onCambio }: { org: string
       )}
       {!!avisos.length && <ul className="rounded border border-amber-200 bg-amber-50 p-1.5 text-[11px] text-amber-900 list-disc pl-5">{avisos.map(a => <li key={a}>{a}</li>)}</ul>}
       {msg && <p role={msg.tipo === 'error' ? 'alert' : 'status'} className={cn('text-[11px]', msg.tipo === 'error' ? 'text-red-700' : 'text-emerald-700')}>{msg.texto}</p>}
+    </div>
+  )
+}
+
+// Filtros de los reportes: fechas de timbrado, cliente, moneda, método y búsqueda. Se aplican en la
+// pantalla sobre la lista completa; Excel y PDF exportan lo filtrado.
+export function BarraFiltros({ f, set, clientes, monedas, metodo = false, placeholder = 'Buscar', fecha = 'Timbrado', children }: {
+  f: FiltroCfdi; set: (f: FiltroCfdi) => void; clientes: { id: string; nombre: string }[]; monedas?: string[]; metodo?: boolean; placeholder?: string; fecha?: string; children?: ReactNode
+}) {
+  const sel = cn(inputCls, 'px-2 border h-9 text-xs')
+  const activo = !!(f.desde || f.hasta || f.cliente || f.moneda || f.metodo || f.texto)
+  const fechaMal = !!(f.desde && f.hasta && f.desde > f.hasta)
+  return (
+    <div className="space-y-1 print:hidden">
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="text-[10px] text-slate-500">{fecha} desde<Input type="date" className={cn(sel, 'block w-[140px]')} value={f.desde ?? ''} max={f.hasta || undefined} onChange={e => set({ ...f, desde: e.target.value })} /></label>
+        <label className="text-[10px] text-slate-500">hasta<Input type="date" className={cn(sel, 'block w-[140px]')} value={f.hasta ?? ''} min={f.desde || undefined} onChange={e => set({ ...f, hasta: e.target.value })} /></label>
+        <select className={cn(sel, 'max-w-[220px]')} value={f.cliente ?? ''} onChange={e => set({ ...f, cliente: e.target.value })} aria-label="Cliente">
+          <option value="">Todos los clientes</option>{clientes.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+        </select>
+        {monedas && monedas.length > 0 && <select className={sel} value={f.moneda ?? ''} onChange={e => set({ ...f, moneda: e.target.value })} aria-label="Moneda">
+          <option value="">Todas las monedas</option>{monedas.map(m => <option key={m} value={m}>{m}</option>)}
+        </select>}
+        {metodo && <select className={sel} value={f.metodo ?? ''} onChange={e => set({ ...f, metodo: e.target.value })} aria-label="Método de pago">
+          <option value="">PUE y PPD</option><option value="PUE">PUE (una exhibición)</option><option value="PPD">PPD (parcialidades)</option>
+        </select>}
+        {children}
+        <div className="relative flex-1 min-w-[180px]">
+          <Search className="w-4 h-4 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+          <Input className={cn(inputCls, 'pl-8 pr-8 h-9')} placeholder={placeholder} value={f.texto ?? ''} onChange={e => set({ ...f, texto: e.target.value })} aria-label="Buscar" />
+          {f.texto && <button type="button" aria-label="Borrar búsqueda" className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400" onClick={() => set({ ...f, texto: '' })}><X className="w-4 h-4" /></button>}
+        </div>
+        {activo && <Button type="button" variant="ghost" size="sm" className="h-9 gap-1 text-xs text-slate-600" onClick={() => set({})}><FilterX className="w-3.5 h-3.5" />Limpiar</Button>}
+      </div>
+      {fechaMal && <p role="alert" className="text-[11px] text-red-700">La fecha "desde" es posterior a "hasta".</p>}
     </div>
   )
 }

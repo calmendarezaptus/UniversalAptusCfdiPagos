@@ -7,6 +7,7 @@ const toModule = source => 'data:text/javascript;base64,' + Buffer.from(ts.trans
 const read = file => fs.readFileSync(new URL(file, import.meta.url), 'utf8')
 const api = read('../src/lib/api.ts').replace(/import\.meta\.env\.DEV/g, 'true').replace(/import\.meta\.env\.\w+/g, 'undefined')
 const lib = await import(toModule(read('../src/lib/cfdi.ts').replace("from './api'", `from '${toModule(api)}'`)))
+const xlsx = await import(toModule(read('../src/lib/xlsx.ts')))
 
 test('cancelación: motivo válido y UUID sustituto solo con 01', () => {
   assert.equal(lib.validarCancelacion('', ''), 'Elige el motivo de cancelación.')
@@ -103,19 +104,104 @@ test('formatFecha: un instante UTC se muestra con el día de México, no el de U
   } finally { if (antes === undefined) delete process.env.TZ; else process.env.TZ = antes }
 })
 
-test('CSV: CFDI emitidos, facturas por timbrar y pagos por complementar', () => {
-  const lineas = s => s.replace('﻿', '').split('\r\n')
-  const ingreso = { id: 4, tipo: 'I', origen: 'aptus', estado: 'vigente', prueba: true, serie: 'A', folio: '4', invoice_number: 'INV-000874', payment_id: null, prebill_id: 14,
-    receptor_rfc: 'XIA190128J61', total: 11600, moneda: 'MXN', metodo_pago: 'PUE', forma_pago: '03', fecha_timbrado: '2026-12-01T10:00:00', uuid: 'U-1', status_sat: 'Vigente' }
-  const pago = { id: 5, tipo: 'P', origen: 'aptus', estado: 'vigente', serie: 'P', folio: '1', invoice_number: null, payment_id: '99', total: 0, moneda: 'XXX', documentos: [{ invoice_number: 'INV-1' }, { invoice_number: 'INV-2' }] }
-  const c = lineas(lib.cfdisCsv([ingreso, pago]))
-  assert.equal(c[0], 'Serie-folio,Tipo,Estado,Modo prueba,Origen,Facturas,Pago,Prebill,RFC receptor,Total,Moneda,Método,Forma,Fecha timbrado,UUID,Estatus SAT')
-  assert.equal(c[1], 'A-4,Ingreso,Vigente,Sí,Timbrado en Aptus,INV-000874,,14,XIA190128J61,11600,MXN,PUE,03,2026-12-01T10:00:00,U-1,Vigente')
-  assert.equal(c[2], 'P-1,Complemento de pago,Vigente,,Timbrado en Aptus,INV-1 INV-2,99,,,,XXX,,,,,')
-  const p = lineas(lib.pendientesCsv([{ invoice_number: 'INV-000875', fecha: '2026-12-03', cliente_nombre: 'Cliente, de Prueba', prebill_id: 15, status_books: 'paid', total: 500, saldo: 0, moneda: 'MXN', motivo: 'Pagada sin CFDI', ultimo_cfdi: { estado: 'cancelado' } }]))
-  assert.equal(p[1], 'INV-000875,2026-12-03,"Cliente, de Prueba",15,paid,500,0,MXN,0,500,Pagada sin CFDI,Cancelado')
-  const g = lineas(lib.pagosCsv([{ payment_number: '7', fecha: '2026-12-04', cliente_nombre: 'X', forma_pago: '03', documentos: [{ invoice_number: 'INV-1' }], monto: 100, moneda: 'MXN', error_ultimo_intento: '=fallo' }]))
-  assert.equal(g[1], "7,2026-12-04,X,03,INV-1,100,MXN,'=fallo")
+// Lee un .xlsx sin comprimir: { nombre: texto } (y comprueba el CRC de cada archivo).
+function leerZip(bytes) {
+  const buf = Buffer.from(bytes)
+  const out = {}
+  let p = 0
+  while (buf.readUInt32LE(p) === 0x04034B50) {
+    const crc = buf.readUInt32LE(p + 14), size = buf.readUInt32LE(p + 18), nlen = buf.readUInt16LE(p + 26)
+    const nombre = buf.toString('utf8', p + 30, p + 30 + nlen)
+    const datos = buf.subarray(p + 30 + nlen, p + 30 + nlen + size)
+    assert.equal(xlsx.crc32(datos), crc, nombre)
+    out[nombre] = datos.toString('utf8')
+    p += 30 + nlen + size
+  }
+  assert.equal(buf.readUInt32LE(buf.length - 22), 0x06054B50)
+  return out
+}
+
+test('Excel: libro con encabezado, números, fechas y texto seguro', () => {
+  assert.equal(xlsx.crc32(new TextEncoder().encode('123456789')), 0xCBF43926)
+  assert.deepEqual([0, 25, 26, 701, 702].map(xlsx.columnaLetra), ['A', 'Z', 'AA', 'ZZ', 'AAA'])
+  assert.equal(xlsx.serieExcel('2026-12-14T18:04:39Z'), 46370)
+  assert.equal(xlsx.serieExcel('no'), null)
+  assert.equal(xlsx.nombreHoja('Pagos [x]: a/b'), 'Pagos  x   a b')
+  const z = leerZip(xlsx.libroXlsx([
+    { nombre: 'CFDI', encabezado: ['Título', 'Filtros'], columnas: [{ titulo: 'Folio', valor: r => r.f }, { titulo: 'Total', valor: r => r.t, formato: 'numero' }, { titulo: 'Fecha', valor: r => r.d, formato: 'fecha' }], filas: [{ f: '=1+1 <b>&', t: 10.5, d: '2026-12-14' }] },
+    { nombre: 'CFDI', columnas: [{ titulo: 'x', valor: () => null }], filas: [{}] },
+  ]))
+  assert.deepEqual(Object.keys(z), ['[Content_Types].xml', '_rels/.rels', 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels', 'xl/styles.xml', 'xl/worksheets/sheet1.xml', 'xl/worksheets/sheet2.xml'])
+  assert.match(z['xl/workbook.xml'], /name="CFDI" sheetId="1".*name="CFDI 2" sheetId="2"/)
+  const h = z['xl/worksheets/sheet1.xml']
+  assert.match(h, /<row r="4"><c r="A4" t="inlineStr" s="1">/) // encabezado en la fila 4 (2 líneas + 1 vacía)
+  assert.match(h, /<c r="A5" t="inlineStr"><is><t xml:space="preserve">=1\+1 &lt;b&gt;&amp;<\/t><\/is><\/c>/) // texto, nunca fórmula
+  assert.match(h, /<c r="B5" s="2"><v>10.5<\/v><\/c><c r="C5" s="4"><v>46370<\/v><\/c>/)
+  assert.match(h, /<pane ySplit="4" topLeftCell="A5"/)
+  assert.match(h, /<autoFilter ref="A4:C5"\/>/)
+  assert.match(z['xl/worksheets/sheet2.xml'], /<row r="2"><\/row>/) // celda vacía
+})
+
+const cliente = (id, nombre) => ({ cliente_id: id, cliente: { id, nombre } })
+const ppd = { id: 1, tipo: 'I', origen: 'aptus', estado: 'vigente', serie: 'PRB', folio: '000900', uuid: 'AAAA', total: 1000, moneda: 'MXN', metodo_pago: 'PPD', fecha_timbrado: '2026-12-01T10:00:00', invoice_number: 'INV-900', ...cliente('c1', 'Zeta') }
+const pue = { id: 2, tipo: 'I', origen: 'aptus', estado: 'vigente', serie: 'PRB', folio: '000901', uuid: 'BBBB', total: 500, moneda: 'USD', metodo_pago: 'PUE', fecha_timbrado: '2026-12-10T10:00:00', invoice_number: 'INV-901', ...cliente('c2', 'Alfa') }
+const cancelado = { ...ppd, id: 3, folio: '000902', uuid: 'CCCC', estado: 'cancelado', invoice_number: 'INV-902' }
+const comp = (id, estado, docs, fecha = '2026-12-05T10:00:00') => ({ id, tipo: 'P', origen: 'aptus', estado, serie: 'PRBP', folio: String(id), uuid: `P${id}`, payment_id: `9${id}`, fecha_timbrado: fecha, moneda: 'XXX', documentos: docs, ...cliente('c1', 'Zeta') })
+
+test('filtros de los reportes: fechas, cliente, moneda, método y búsqueda', () => {
+  const l = [ppd, pue, comp(10, 'vigente', [{ invoice_number: 'INV-900', cfdi_id: 1, uuid: 'AAAA', importe_pagado: 300 }])]
+  assert.deepEqual(lib.filtrarCfdis(l, { desde: '2026-12-02' }).map(c => c.id), [2, 10])
+  assert.deepEqual(lib.filtrarCfdis(l, { hasta: '2026-12-05' }).map(c => c.id), [1, 10])
+  assert.deepEqual(lib.filtrarCfdis(l, { cliente: 'c2' }).map(c => c.id), [2])
+  assert.deepEqual(lib.filtrarCfdis(l, { moneda: 'USD' }).map(c => c.id), [2])
+  assert.deepEqual(lib.filtrarCfdis(l, { metodo: 'PPD' }).map(c => c.id), [1])
+  assert.deepEqual(lib.filtrarCfdis(l, { texto: 'inv-900' }).map(c => c.id), [1, 10]) // el complemento por su factura pagada
+  assert.deepEqual(lib.filtrarCfdis(l, { texto: 'alfa' }).map(c => c.id), [2])
+  assert.deepEqual(lib.clientesDe(l), [{ id: 'c2', nombre: 'Alfa' }, { id: 'c1', nombre: 'Zeta' }])
+  assert.deepEqual(lib.monedasDe(l), ['MXN', 'USD'])
+  assert.equal(lib.describirFiltro({ desde: '2026-12-01', cliente: 'c2', texto: ' x ' }, lib.clientesDe(l)), 'Timbrado del 01/12/2026 · Cliente: Alfa · Búsqueda: "x"')
+  const pagos = [{ payment_id: '1', payment_number: '7', fecha: '2026-12-04', cliente_id: 'c1', cliente_nombre: 'Zeta', monto: 10, moneda: 'MXN', documentos: [{ invoice_number: 'INV-900' }] },
+    { payment_id: '2', payment_number: '8', fecha: '2026-12-09', cliente_id: 'c2', cliente_nombre: 'Alfa', monto: 10, moneda: 'USD', documentos: [{ invoice_number: 'INV-901' }] }]
+  assert.deepEqual(lib.filtrarPagos(pagos, { desde: '2026-12-05' }).map(p => p.payment_number), ['8'])
+  assert.deepEqual(lib.filtrarPagos(pagos, { texto: 'INV-900' }).map(p => p.payment_number), ['7'])
+  assert.deepEqual(lib.clientesDePagos(pagos).map(c => c.nombre), ['Alfa', 'Zeta'])
+})
+
+test('saldos: complementos vigentes, cancelados, cobros sin complemento y totales', () => {
+  const cfdis = [ppd, pue, cancelado,
+    comp(10, 'vigente', [{ invoice_number: 'INV-900', cfdi_id: 1, uuid: 'AAAA', num_parcialidad: 1, saldo_anterior: 1000, importe_pagado: 300, saldo_insoluto: 700 }]),
+    comp(11, 'cancelado', [{ invoice_number: 'INV-900', cfdi_id: 1, uuid: 'AAAA', num_parcialidad: 2, saldo_anterior: 700, importe_pagado: 200, saldo_insoluto: 500 }]),
+    comp(12, 'cancelacion_en_proceso', [{ invoice_number: 'INV-900', cfdi_id: null, uuid: 'aaaa', num_parcialidad: 2, saldo_anterior: 700, importe_pagado: 100, saldo_insoluto: 600 }], '2026-12-06T10:00:00')]
+  const pagos = [{ payment_id: '50', payment_number: '9406', fecha: '2026-12-11', documentos: [{ invoice_number: 'INV-900', cfdi_id: 1, importe_pagado: 250 }] },
+    { payment_id: '51', payment_number: '9407', fecha: '2026-12-12', documentos: [{ invoice_number: 'INV-900', cfdi: [{ cfdi_id: 1 }, { cfdi_id: 4 }], aplicado: 99 }] }]
+  const [a, b, c] = lib.saldosCfdi(cfdis, pagos)
+  assert.deepEqual([a.c.id, b.c.id, c.c.id], [1, 2, 3])
+  assert.deepEqual(a.complementos.map(x => [x.cfdi_id, x.cuenta]), [[10, true], [11, false], [12, true]]) // por parcialidad; el 12 se liga por UUID
+  assert.deepEqual([a.total, a.complementado, a.insoluto, a.sinComplemento, a.porCobrar, a.situacion], [1000, 400, 600, 250, 350, 'parcial'])
+  assert.deepEqual(a.cobros.map(x => [x.payment_number, x.importe, x.por_repartir]), [['9406', 250, false], ['9407', null, true]])
+  assert.deepEqual([b.insoluto, b.porCobrar, b.situacion], [0, 0, 'pue'])
+  assert.equal(c.situacion, 'cancelado')
+  const liquidado = lib.saldosCfdi([ppd, comp(13, 'vigente', [{ cfdi_id: 1, importe_pagado: 1000 }])])[0]
+  assert.deepEqual([liquidado.insoluto, liquidado.situacion], [0, 'liquidado'])
+  assert.equal(lib.saldosCfdi([ppd])[0].situacion, 'sin_pagos')
+  const todos = lib.saldosCfdi(cfdis, pagos)
+  assert.deepEqual(lib.filtrarSaldos(todos, '').map(s => s.c.id), [1, 2])
+  assert.deepEqual(lib.filtrarSaldos(todos, '', true).map(s => s.c.id), [1, 2, 3])
+  assert.deepEqual(lib.filtrarSaldos(todos, 'con_saldo').map(s => s.c.id), [1])
+  assert.deepEqual(lib.filtrarSaldos(todos, 'pue').map(s => s.c.id), [2])
+  assert.deepEqual(lib.filtrarSaldos(todos, 'sin_complemento').map(s => s.c.id), [1])
+  assert.deepEqual(lib.filtrarSaldos(todos, 'cancelado').map(s => s.c.id), [3])
+  assert.deepEqual(lib.totalesSaldos(todos), [
+    { moneda: 'MXN', cfdi: 1, total: 1000, complementado: 400, insoluto: 600, sinComplemento: 250, porCobrar: 350 },
+    { moneda: 'USD', cfdi: 1, total: 500, complementado: 0, insoluto: 0, sinComplemento: 0, porCobrar: 0 }])
+  // Columnas de Excel
+  const fila = col => lib.COLS_SALDOS.find(x => x.titulo === col).valor(a)
+  assert.equal(fila('Complementos'), 'PRBP-10, PRBP-11 (cancelado), PRBP-12')
+  assert.equal(fila('Pagos sin complemento'), '#9406, #9407 (por repartir)')
+  assert.equal(fila('Saldo insoluto'), 600)
+  assert.equal(lib.complementosDeSaldos([a]).length, 3)
+  assert.equal(lib.COLS_CFDI.find(x => x.titulo === 'Total').valor(cfdis[3]), 300) // complemento: lo pagado
+  assert.equal(lib.docsComplementos([cfdis[3], ppd]).length, 1)
 })
 
 test('fase 3: monedas, importes, partes por conceptos y trabajos', () => {

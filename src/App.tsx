@@ -1,20 +1,22 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import 'animate.css'
 import { Toaster, toast } from 'sonner'
-import { CheckCircle2, HandCoins, Info, Loader2, RefreshCw, Stamp } from 'lucide-react'
+import { CheckCircle2, HandCoins, Info, Loader2, Printer, RefreshCw, Stamp } from 'lucide-react'
 import { Card } from '@/components/ui/card'
-import { BotonCsv, BotonPdf, EncabezadoImpresion } from '@/components/Exportar'
+import { EncabezadoImpresion, imprimir } from '@/components/Exportar'
+import { BotonExcel, encabezadoLibro, hoy } from '@/components/ExportarExcel'
 import { Button } from '@/components/ui/button'
 import { StatusModal, type StatusModalType } from '@/components/StatusModal'
-import { AvisoProveedor, Encabezado, EstadoBadge, Mensajes, MonedaTc, NavCfdi, urlEmitido } from '@/components/Comun'
+import { AvisoProveedor, BarraFiltros, Encabezado, EstadoBadge, Mensajes, MonedaTc, NavCfdi, urlEmitido } from '@/components/Comun'
 import { ResultadoCfdis } from '@/components/Fase3'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { gradientBtnCls, inputCls, useTheme } from '@/lib/ui'
 import {
-  cfdisCsv, esperarTrabajo, etiquetaParte, formatFecha, formatMoney, getCfdis, getPagos, idsDeTrabajo, pagosCsv, getProveedor, prepararComplemento, prepararComplementoManual, serieFolio,
+  clientesDe, clientesDePagos, COLS_CFDI, COLS_DOCS_COMPLEMENTO, COLS_PAGOS, describirFiltro, docsComplementos, ESTADO_LABEL, esperarTrabajo, etiquetaParte, facturasCfdi, filtrarCfdis, filtrarPagos,
+  formatFecha, formatMoney, getCfdis, getPagos, idsDeTrabajo, monedasDe, getProveedor, prepararComplemento, prepararComplementoManual, serieFolio,
   timbrarComplemento, timbrarComplementoManual,
-  type Cfdi, type DocumentoManual, type OpcionesMoneda, type Pago, type Preparado, type Proveedor,
+  type Cfdi, type DocumentoManual, type Estado, type FiltroCfdi, type OpcionesMoneda, type Pago, type Preparado, type Proveedor,
 } from '@/lib/cfdi'
 
 type Modal = { isOpen: boolean; type: StatusModalType; title: string; message: string }
@@ -41,6 +43,28 @@ function App() {
     } catch (e) { setError(e instanceof Error ? e.message : 'No se pudo cargar.') } finally { setLoading(false) }
   }
   useEffect(() => { void load() }, [org]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Filtros y exportación de las dos tablas ──
+  const [fp, setFp] = useState<FiltroCfdi>({})
+  const [fh, setFh] = useState<FiltroCfdi>({})
+  const [estadoH, setEstadoH] = useState<'' | Estado>('')
+  const clientesP = useMemo(() => clientesDePagos(data?.pagos ?? []), [data])
+  const clientesH = useMemo(() => clientesDe(data?.hechos ?? []), [data])
+  const pagosF = useMemo(() => filtrarPagos(data?.pagos ?? [], fp), [data, fp])
+  const hechosF = useMemo(() => filtrarCfdis(data?.hechos ?? [], fh).filter(c => !estadoH || c.estado === estadoH), [data, fh, estadoH])
+  const filtroP = describirFiltro(fp, clientesP, 'Pago')
+  const filtroH = [estadoH && ESTADO_LABEL[estadoH], describirFiltro(fh, clientesH)].filter(Boolean).join(' · ')
+  // PDF de una sola tabla: la otra se oculta solo mientras se imprime.
+  const [soloImprimir, setSoloImprimir] = useState<'' | 'pagos' | 'hechos'>('')
+  const pdf = (cual: 'pagos' | 'hechos', titulo: string) => {
+    setSoloImprimir(cual)
+    const fin = () => { setSoloImprimir(''); window.removeEventListener('afterprint', fin) }
+    window.addEventListener('afterprint', fin)
+    setTimeout(() => imprimir(titulo), 50)
+  }
+  const botonPdf = (cual: 'pagos' | 'hechos', titulo: string, disabled: boolean) => (
+    <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5 border-slate-200 print:hidden" disabled={disabled} onClick={() => pdf(cual, titulo)} title="Imprimir o guardar como PDF"><Printer className="w-3.5 h-3.5" />PDF</Button>
+  )
 
   const [sel, setSel] = useState<string | null>(null)
   const [prep, setPrep] = useState<{ data: Preparado | null; loading: boolean; error: string }>({ data: null, loading: false, error: '' })
@@ -112,17 +136,18 @@ function App() {
           <p className="relative z-10 mb-4 text-xs rounded-lg border border-slate-200 bg-slate-50 p-2 text-slate-600">El despacho timbra al cobrar (PUE): solo las facturas que se timbraron como PPD llevan complemento.</p>
         )}
 
-        <div className="relative z-10 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] gap-4 items-start" inert={timbrando}>
+        <div className="relative z-10 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] gap-4 items-start print:block" inert={timbrando}>
           <div className="space-y-4 min-w-0">
-            <section className="border border-slate-200 rounded-xl bg-white p-3 sm:p-4">
-              <EncabezadoImpresion titulo="Complementos de pago" />
+            <section className={cn('border border-slate-200 rounded-xl bg-white p-3 sm:p-4', soloImprimir === 'hechos' && 'print:hidden')}>
+              <EncabezadoImpresion titulo="Pagos por complementar" lineas={[filtroP || 'Sin filtros', `${pagosF.length} pago(s)`]} />
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                <h2 className="text-sm font-semibold text-slate-800">Pagos por complementar{data ? ` (${data.pagos.length})` : ''}</h2>
+                <h2 className="text-sm font-semibold text-slate-800 print:hidden">Pagos por complementar{data ? ` (${pagosF.length}${pagosF.length !== data.pagos.length ? ` de ${data.pagos.length}` : ''})` : ''}</h2>
                 <div className="flex gap-2">
-                  <BotonCsv nombre={`Pagos por complementar ${new Date().toISOString().slice(0, 10)}`} csv={() => pagosCsv(data?.pagos ?? [])} disabled={!data?.pagos.length} />
-                  <BotonPdf titulo={`Complementos de pago ${new Date().toISOString().slice(0, 10)}`} disabled={!data} />
+                  <BotonExcel nombre={`Pagos por complementar ${hoy()}`} disabled={!pagosF.length} hojas={() => [{ nombre: 'Pagos por complementar', encabezado: encabezadoLibro('Pagos por complementar', filtroP), columnas: COLS_PAGOS, filas: pagosF }]} />
+                  {botonPdf('pagos', `Pagos por complementar ${hoy()}`, !pagosF.length)}
                 </div>
               </div>
+              {!!data?.pagos.length && <div className="mb-2"><BarraFiltros f={fp} set={setFp} clientes={clientesP} monedas={monedasDe(data.pagos)} fecha="Pago" placeholder="Pago, factura o cliente" /></div>}
               {error && <p role="alert" className="text-xs text-red-700 mb-2">{error}</p>}
               {loading && !data ? <p className="text-xs text-slate-500">Cargando…</p> : !data?.pagos.length ? (
                 <p className="text-sm text-emerald-700 flex items-center gap-1.5"><CheckCircle2 className="w-4 h-4" />No hay pagos pendientes de complemento{data ? ` (${data.ppd} CFDI PPD vigente${data.ppd === 1 ? '' : 's'})` : ''}.</p>
@@ -131,7 +156,8 @@ function App() {
                   <table className="w-full min-w-[520px] text-xs">
                     <thead><tr className="border-b border-slate-200"><th className={th}>Pago</th><th className={th}>Cliente</th><th className={th}>Facturas</th><th className={cn(th, 'text-right')}>Monto</th></tr></thead>
                     <tbody className="divide-y divide-slate-100">
-                      {data.pagos.map(p => (
+                      {!pagosF.length && <tr><td colSpan={4} className="py-2 text-slate-500">Ningún pago con estos filtros.</td></tr>}
+                      {pagosF.map(p => (
                         <tr key={p.payment_id} onClick={() => void elegir(p)} className={cn('cursor-pointer align-top hover:bg-theme-light/50', sel === p.payment_id && 'bg-theme-light')}>
                           <td className="py-2 pr-3 whitespace-nowrap"><span className="font-semibold">#{p.payment_number}</span><span className="block text-[10px] text-slate-500">{formatFecha(p.fecha)} · forma {p.forma_pago || '—'}</span></td>
                           <td className="py-2 pr-3">{p.cliente_nombre}{p.error_ultimo_intento && <span className="block text-[10px] text-red-600">{p.error_ultimo_intento}</span>}</td>
@@ -147,21 +173,43 @@ function App() {
               )}
             </section>
             {!!data?.hechos.length && (
-              <section className="border border-slate-200 rounded-xl bg-white p-3 sm:p-4">
+              <section className={cn('border border-slate-200 rounded-xl bg-white p-3 sm:p-4', soloImprimir === 'pagos' && 'print:hidden')}>
+                <EncabezadoImpresion titulo="Complementos de pago timbrados" lineas={[filtroH || 'Sin filtros', `${hechosF.length} complemento(s)`]} />
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                  <h2 className="text-sm font-semibold text-slate-800">Complementos timbrados ({data.hechos.length})</h2>
-                  <BotonCsv nombre={`Complementos timbrados ${new Date().toISOString().slice(0, 10)}`} csv={() => cfdisCsv(data.hechos)} />
+                  <h2 className="text-sm font-semibold text-slate-800 print:hidden">Complementos timbrados ({hechosF.length}{hechosF.length !== data.hechos.length ? ` de ${data.hechos.length}` : ''})</h2>
+                  <div className="flex gap-2">
+                    <BotonExcel nombre={`Complementos timbrados ${hoy()}`} disabled={!hechosF.length} hojas={() => [
+                      { nombre: 'Complementos', encabezado: encabezadoLibro('Complementos de pago timbrados', filtroH), columnas: COLS_CFDI, filas: hechosF },
+                      { nombre: 'Facturas pagadas', encabezado: encabezadoLibro('Facturas pagadas en cada complemento', filtroH), columnas: COLS_DOCS_COMPLEMENTO, filas: docsComplementos(hechosF) },
+                    ]} />
+                    {botonPdf('hechos', `Complementos timbrados ${hoy()}`, !hechosF.length)}
+                  </div>
                 </div>
-                <ul className="divide-y divide-slate-100 text-xs">
-                  {data.hechos.map((c, i) => (
-                    <li key={c.id} className={cn('py-1.5 flex flex-wrap items-center justify-between gap-2', i >= 10 && 'hidden print:flex')}>
-                      <a href={urlEmitido(c)} className="font-semibold hover:underline">{serieFolio(c)}</a>
-                      <span className="text-slate-500">{(c.documentos ?? []).map(x => x.invoice_number).join(', ') || c.invoice_number}</span>
-                      <span className="text-slate-500">{formatFecha(c.fecha_timbrado)}</span>
-                      <EstadoBadge e={c.estado} prueba={c.prueba} />
-                    </li>
-                  ))}
-                </ul>
+                <div className="mb-2"><BarraFiltros f={fh} set={setFh} clientes={clientesH} placeholder="Complemento, pago, factura, UUID o cliente">
+                  <select className={cn(inputCls, 'px-2 border h-9 text-xs')} value={estadoH} onChange={e => setEstadoH(e.target.value as '' | Estado)} aria-label="Estado">
+                    <option value="">Todos los estados</option>{(Object.keys(ESTADO_LABEL) as Estado[]).map(e => <option key={e} value={e}>{ESTADO_LABEL[e]}</option>)}
+                  </select>
+                </BarraFiltros></div>
+                <div className="overflow-x-auto max-h-[480px] overflow-y-auto print:max-h-none print:overflow-visible">
+                  <table className="w-full min-w-[560px] text-xs">
+                    <thead className="sticky top-0 bg-white print:static"><tr className="border-b border-slate-200"><th className={th}>Complemento</th><th className={th}>Cliente</th><th className={th}>Facturas pagadas</th><th className={cn(th, 'text-right')}>Pagado</th><th className={th}>Estado</th></tr></thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {!hechosF.length && <tr><td colSpan={5} className="py-2 text-slate-500">Ningún complemento con estos filtros.</td></tr>}
+                      {hechosF.map(c => (
+                        <tr key={c.id} className="align-top">
+                          <td className="py-1.5 pr-3 whitespace-nowrap"><a href={urlEmitido(c)} className="font-semibold hover:underline">{serieFolio(c)}</a>
+                            <span className="block text-[10px] text-slate-500">{formatFecha(c.fecha_timbrado)}{c.payment_id ? ` · pago ${c.payment_id.slice(-6)}` : ''}</span></td>
+                          <td className="py-1.5 pr-3">{c.cliente?.nombre ?? '—'}<span className="block font-mono text-[10px] text-slate-500">{c.receptor_rfc}</span></td>
+                          <td className="py-1.5 pr-3">{(c.documentos ?? []).map(d => (
+                            <span key={`${d.invoice_id}-${d.cfdi_id ?? d.uuid}`} className="block">{d.invoice_number}<span className="text-[10px] text-slate-500"> · parc. {d.num_parcialidad ?? '—'} · queda {formatMoney(d.saldo_insoluto)}</span></span>
+                          ))}{!c.documentos?.length && (facturasCfdi(c).join(', ') || '—')}</td>
+                          <td className={cn(num, 'py-1.5 pr-3')}>{c.documentos?.length ? formatMoney(c.documentos.reduce((t, d) => t + Number(d.importe_pagado ?? 0), 0), c.documentos[0]?.moneda_dr) : '—'}</td>
+                          <td className="py-1.5"><EstadoBadge e={c.estado} prueba={c.prueba} /></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </section>
             )}
           </div>

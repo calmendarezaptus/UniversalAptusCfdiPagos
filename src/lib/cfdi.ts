@@ -1,4 +1,5 @@
 import { API_BASE } from './api'
+import type { Columna } from './xlsx'
 
 // CFDI con el proveedor `aptus` de ReportesSandbox vía aptus_cfdi_services (hoy solo modo prueba).
 // Esta librería es la misma en las tres pantallas del proyecto (Por timbrar, CFDI emitidos y
@@ -478,27 +479,186 @@ export function formatFechaHora(iso?: string | null) {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })
 }
 
-// ── CSV (con BOM para que Excel respete acentos) ──
-// Texto que empieza con = + - @ se antepone con ' para que Excel no lo tome como fórmula (salvo números).
-const csvCell = (v: unknown) => {
-  let s = String(v ?? '')
-  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = "'" + s
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+// ── Filtros de los reportes (en la pantalla: la API filtra solo por tipo, estado, origen y factura) ──
+// Día local AAAA-MM-DD, igual que formatFecha: con zona es un instante; sin zona ya es hora local.
+export function diaLocal(iso?: string | null): string {
+  if (!iso) return ''
+  if (/T\d{2}:\d{2}.*(Z|[+-]\d{2}:?\d{2})$/.test(iso)) {
+    const t = new Date(iso)
+    if (!Number.isNaN(t.getTime())) return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`
+  }
+  return /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10) : ''
 }
-const csv = (head: string[], rows: unknown[][]) => '﻿' + [head, ...rows].map(r => r.map(csvCell).join(',')).join('\r\n')
+export const fechaCfdi = (c: Pick<Cfdi, 'fecha_timbrado' | 'fecha' | 'creado_en'>) => diaLocal(c.fecha_timbrado || c.fecha || c.creado_en)
+export const facturasCfdi = (c: Pick<Cfdi, 'documentos' | 'facturas' | 'invoice_number'>) =>
+  (c.documentos?.length ? c.documentos.map(d => d.invoice_number) : c.facturas?.length ? c.facturas.map(f => f.invoice_number) : [c.invoice_number]).filter((x): x is string => !!x)
+export const clienteId = (c: Pick<Cfdi, 'cliente' | 'cliente_id'>) => c.cliente?.id ?? c.cliente_id ?? ''
+export interface FiltroCfdi { desde?: string; hasta?: string; cliente?: string; moneda?: string; metodo?: string; texto?: string }
+export const buscarCfdi = (c: Cfdi, texto: string) => coincide(texto, serieFolio(c), c.uuid, c.receptor_rfc, c.receptor?.nombre, c.cliente?.nombre, c.payment_id, c.invoice_number, ...facturasCfdi(c),
+  ...(c.documentos ?? []).map(d => d.uuid))
+export function filtrarCfdis(l: Cfdi[], f: FiltroCfdi): Cfdi[] {
+  return l.filter(c => {
+    const dia = fechaCfdi(c)
+    if (f.desde && (!dia || dia < f.desde)) return false
+    if (f.hasta && (!dia || dia > f.hasta)) return false
+    if (f.cliente && clienteId(c) !== f.cliente) return false
+    if (f.moneda && (c.moneda ?? '') !== f.moneda) return false
+    if (f.metodo && (c.metodo_pago ?? '') !== f.metodo) return false
+    return !f.texto || buscarCfdi(c, f.texto)
+  })
+}
+// Opciones de los filtros con lo que hay en la lista.
+export function clientesDe(l: Pick<Cfdi, 'cliente' | 'cliente_id'>[]): { id: string; nombre: string }[] {
+  const m = new Map<string, string>()
+  for (const c of l) { const id = clienteId(c); if (id && (!m.has(id) || c.cliente?.nombre)) m.set(id, c.cliente?.nombre ?? m.get(id) ?? id) }
+  return [...m].map(([id, nombre]) => ({ id, nombre })).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
+}
+// Pagos por complementar: fecha del pago, cliente, moneda y búsqueda (pago, factura, cliente).
+export function filtrarPagos(l: Pago[], f: FiltroCfdi): Pago[] {
+  return l.filter(p => {
+    const dia = diaLocal(p.fecha)
+    if (f.desde && (!dia || dia < f.desde)) return false
+    if (f.hasta && (!dia || dia > f.hasta)) return false
+    if (f.cliente && p.cliente_id !== f.cliente) return false
+    if (f.moneda && p.moneda !== f.moneda) return false
+    return !f.texto || coincide(f.texto, p.payment_number, p.payment_id, p.cliente_nombre, ...p.documentos.map(d => d.invoice_number))
+  })
+}
+export const clientesDePagos = (l: Pago[]) => clientesDe(l.map(p => ({ cliente_id: p.cliente_id, cliente: { id: p.cliente_id, nombre: p.cliente_nombre } })))
+export const monedasDe = (l: { moneda?: string | null }[]) => [...new Set(l.map(c => c.moneda).filter((m): m is string => !!m && m !== 'XXX'))].sort()
+export function describirFiltro(f: FiltroCfdi, clientes: { id: string; nombre: string }[] = [], fecha = 'Timbrado'): string {
+  return [f.desde || f.hasta ? `${fecha} ${f.desde ? `del ${formatFecha(f.desde)}` : ''}${f.hasta ? ` al ${formatFecha(f.hasta)}` : ''}`.trim() : '',
+    f.cliente ? `Cliente: ${clientes.find(c => c.id === f.cliente)?.nombre ?? f.cliente}` : '', f.moneda ? `Moneda: ${f.moneda}` : '', f.metodo ? `Método: ${f.metodo}` : '',
+    f.texto?.trim() ? `Búsqueda: "${f.texto.trim()}"` : ''].filter(Boolean).join(' · ')
+}
 
-// CFDI emitidos (también los complementos de pago: sus facturas van en "Facturas").
-export function cfdisCsv(rows: Cfdi[]): string {
-  return csv(['Serie-folio', 'Tipo', 'Estado', 'Modo prueba', 'Origen', 'Facturas', 'Pago', 'Prebill', 'RFC receptor', 'Total', 'Moneda', 'Método', 'Forma', 'Fecha timbrado', 'UUID', 'Estatus SAT'],
-    rows.map(c => [serieFolio(c), TIPO_LABEL[c.tipo] ?? c.tipo, ESTADO_LABEL[c.estado] ?? c.estado, c.prueba ? 'Sí' : '', c.origen === 'interno' ? 'Registro manual' : 'Timbrado en Aptus',
-      (c.documentos ?? []).map(d => d.invoice_number).join(' ') || (c.facturas ?? []).map(f => f.invoice_number).join(' ') || c.invoice_number || '', c.payment_id ?? '', c.prebill_id ?? '', c.receptor_rfc ?? '',
-      c.tipo === 'P' ? '' : c.total ?? '', c.moneda ?? '', c.metodo_pago ?? '', c.forma_pago ?? '', c.fecha_timbrado || c.fecha || '', c.uuid ?? '', c.status_sat ?? '']))
+// ── Saldos de los CFDI de ingreso: sus complementos de pago y lo cobrado sin complemento ──
+// Un complemento cuenta si está vigente o en cancelación (el SAT lo sigue viendo vigente).
+const cuentaComplemento = (e: Estado) => e === 'vigente' || e === 'cancelacion_en_proceso'
+const r2 = (n: number) => Math.round(n * 100) / 100
+export type SituacionSaldo = 'pue' | 'liquidado' | 'parcial' | 'sin_pagos' | 'cancelado'
+export const SITUACION_LABEL: Record<SituacionSaldo, string> = { pue: 'PUE: pagado en una exhibición', liquidado: 'Liquidado', parcial: 'Con saldo', sin_pagos: 'Sin pagos', cancelado: 'CFDI cancelado' }
+export interface ComplementoDe {
+  cfdi_id: number; serie_folio: string; estado: Estado; prueba?: boolean; fecha: string; uuid: string | null; payment_id: string | null
+  parcialidad: number | null; saldo_anterior: number | null; pagado: number; insoluto: number | null; cuenta: boolean
 }
-export function pendientesCsv(rows: Pendiente[]): string {
-  return csv(['Factura', 'Fecha', 'Cliente', 'Prebill', 'Estado en Books', 'Total', 'Saldo', 'Moneda', 'Timbrado', 'Por timbrar', 'Por qué está aquí', 'Último CFDI'],
-    rows.map(f => [f.invoice_number, f.fecha, f.cliente_nombre, f.prebill_id ?? '', f.status_books, f.total, f.saldo, f.moneda, f.timbrado ?? 0, f.saldo_por_timbrar ?? f.total, f.motivo, f.ultimo_cfdi?.estado ? ESTADO_LABEL[f.ultimo_cfdi.estado] ?? f.ultimo_cfdi.estado : '']))
+export interface CobroSinComplemento { payment_id: string; payment_number: string; fecha: string; importe: number | null; por_repartir: boolean; error?: string | null }
+export interface SaldoCfdi {
+  c: Cfdi; total: number; complementado: number; insoluto: number; sinComplemento: number; porCobrar: number
+  complementos: ComplementoDe[]; cobros: CobroSinComplemento[]; situacion: SituacionSaldo
 }
-export function pagosCsv(rows: Pago[]): string {
-  return csv(['Pago', 'Fecha', 'Cliente', 'Forma de pago', 'Facturas', 'Monto', 'Moneda', 'Error del último intento'],
-    rows.map(p => [p.payment_number, p.fecha, p.cliente_nombre, p.forma_pago ?? '', p.documentos.map(d => d.invoice_number).join(' '), p.monto, p.moneda, p.error_ultimo_intento ?? '']))
+export function saldosCfdi(cfdis: Cfdi[], pagos: Pago[] = []): SaldoCfdi[] {
+  const comps = cfdis.filter(p => p.tipo === 'P')
+  return cfdis.filter(c => c.tipo === 'I').map(c => {
+    const complementos: ComplementoDe[] = []
+    for (const p of comps) for (const d of p.documentos ?? []) {
+      if (d.cfdi_id !== c.id && !(c.uuid && d.uuid && d.uuid.toUpperCase() === c.uuid.toUpperCase())) continue
+      complementos.push({ cfdi_id: p.id, serie_folio: serieFolio(p), estado: p.estado, prueba: p.prueba, fecha: fechaCfdi(p), uuid: p.uuid, payment_id: p.payment_id,
+        parcialidad: d.num_parcialidad ?? null, saldo_anterior: d.saldo_anterior ?? null, pagado: Number(d.importe_pagado ?? 0), insoluto: d.saldo_insoluto ?? null, cuenta: cuentaComplemento(p.estado) })
+    }
+    complementos.sort((a, b) => (a.parcialidad ?? 0) - (b.parcialidad ?? 0) || a.fecha.localeCompare(b.fecha))
+    const cobros: CobroSinComplemento[] = []
+    for (const p of pagos) for (const d of p.documentos) {
+      const varios = (d.cfdi?.length ?? 0) > 1
+      if (d.cfdi_id === c.id && !varios) cobros.push({ payment_id: p.payment_id, payment_number: p.payment_number, fecha: diaLocal(p.fecha), importe: Number(d.importe_pagado ?? d.aplicado ?? d.monto_books ?? 0), por_repartir: false, error: p.error_ultimo_intento })
+      else if (d.cfdi?.some(x => x.cfdi_id === c.id)) cobros.push({ payment_id: p.payment_id, payment_number: p.payment_number, fecha: diaLocal(p.fecha), importe: varios ? null : Number(d.importe_pagado ?? d.aplicado ?? d.monto_books ?? 0), por_repartir: varios, error: p.error_ultimo_intento })
+    }
+    const total = Number(c.total ?? 0)
+    if (c.estado === 'cancelado' || c.estado === 'error') return { c, total, complementado: 0, insoluto: 0, sinComplemento: 0, porCobrar: 0, complementos, cobros, situacion: 'cancelado' as const }
+    if (c.metodo_pago !== 'PPD') return { c, total, complementado: 0, insoluto: 0, sinComplemento: 0, porCobrar: 0, complementos, cobros, situacion: 'pue' as const }
+    const complementado = r2(complementos.filter(x => x.cuenta).reduce((s, x) => s + x.pagado, 0))
+    const insoluto = r2(Math.max(0, total - complementado))
+    const sinComplemento = r2(cobros.reduce((s, x) => s + (x.importe ?? 0), 0))
+    const porCobrar = r2(Math.max(0, insoluto - sinComplemento))
+    return { c, total, complementado, insoluto, sinComplemento, porCobrar, complementos, cobros, situacion: insoluto <= 0 ? 'liquidado' as const : complementado > 0 ? 'parcial' as const : 'sin_pagos' as const }
+  })
 }
+export type FiltroSaldo = '' | 'con_saldo' | 'liquidado' | 'pue' | 'sin_complemento' | 'cancelado'
+export function filtrarSaldos(l: SaldoCfdi[], situacion: FiltroSaldo, incluirCancelados = false): SaldoCfdi[] {
+  return l.filter(s => {
+    if (situacion === 'cancelado') return s.situacion === 'cancelado'
+    if (!incluirCancelados && s.situacion === 'cancelado') return false
+    if (situacion === 'con_saldo') return s.insoluto > 0
+    if (situacion === 'liquidado') return s.situacion === 'liquidado'
+    if (situacion === 'pue') return s.situacion === 'pue'
+    if (situacion === 'sin_complemento') return s.cobros.length > 0
+    return true
+  })
+}
+// Totales por moneda (sin los cancelados).
+export function totalesSaldos(l: SaldoCfdi[]) {
+  const m = new Map<string, { moneda: string; cfdi: number; total: number; complementado: number; insoluto: number; sinComplemento: number; porCobrar: number }>()
+  for (const s of l) {
+    if (s.situacion === 'cancelado') continue
+    const k = s.c.moneda ?? '—'
+    const t = m.get(k) ?? { moneda: k, cfdi: 0, total: 0, complementado: 0, insoluto: 0, sinComplemento: 0, porCobrar: 0 }
+    t.cfdi++; t.total = r2(t.total + s.total); t.complementado = r2(t.complementado + s.complementado); t.insoluto = r2(t.insoluto + s.insoluto)
+    t.sinComplemento = r2(t.sinComplemento + s.sinComplemento); t.porCobrar = r2(t.porCobrar + s.porCobrar)
+    m.set(k, t)
+  }
+  return [...m.values()].sort((a, b) => a.moneda.localeCompare(b.moneda))
+}
+
+// ── Columnas de Excel de cada reporte ──
+const ORIGEN = (c: Cfdi) => c.origen === 'interno' ? 'Registro manual' : 'Timbrado en Aptus'
+const pagadoComplemento = (c: Cfdi) => r2((c.documentos ?? []).reduce((s, d) => s + Number(d.importe_pagado ?? 0), 0))
+export const COLS_CFDI: Columna<Cfdi>[] = [
+  { titulo: 'Serie-folio', valor: serieFolio, ancho: 14 }, { titulo: 'Tipo', valor: c => TIPO_LABEL[c.tipo] ?? c.tipo, ancho: 12 },
+  { titulo: 'Estado', valor: c => ESTADO_LABEL[c.estado] ?? c.estado, ancho: 20 }, { titulo: 'Prueba', valor: c => c.prueba ? 'Sí' : '', ancho: 8 },
+  { titulo: 'Origen', valor: ORIGEN }, { titulo: 'Timbrado', valor: fechaCfdi, formato: 'fecha' },
+  { titulo: 'Cliente', valor: c => c.cliente?.nombre ?? '', ancho: 30 }, { titulo: 'RFC receptor', valor: c => c.receptor_rfc ?? '', ancho: 15 },
+  { titulo: 'Receptor', valor: c => c.receptor?.nombre ?? '', ancho: 30 }, { titulo: 'Razón social hija', valor: c => c.receptor && !c.receptor.principal ? 'Sí' : '', ancho: 10 },
+  { titulo: 'Facturas', valor: c => facturasCfdi(c).join(', '), ancho: 24 }, { titulo: 'Parte', valor: c => etiquetaParte(c), ancho: 12 },
+  { titulo: 'Pago', valor: c => c.payment_id ?? '' }, { titulo: 'Prebill', valor: c => c.prebill_id ?? '', formato: 'entero', ancho: 8 },
+  { titulo: 'Total', valor: c => c.tipo === 'P' ? pagadoComplemento(c) : c.total, formato: 'numero' }, { titulo: 'Moneda', valor: c => c.moneda ?? '', ancho: 8 },
+  { titulo: 'Tipo de cambio', valor: c => c.tipo_cambio ?? null, formato: 'numero' }, { titulo: 'Método', valor: c => c.metodo_pago ?? '', ancho: 8 },
+  { titulo: 'Forma', valor: c => c.forma_pago ?? '', ancho: 8 }, { titulo: 'UUID', valor: c => c.uuid ?? '', ancho: 38 }, { titulo: 'Estatus SAT', valor: c => c.status_sat ?? '', ancho: 14 },
+  { titulo: 'Motivo de cancelación', valor: c => c.motivo_cancelacion ?? '', ancho: 10 },
+]
+// Una fila por factura pagada en cada complemento.
+export type DocComplemento = { p: Cfdi; d: DocumentoPago }
+export const docsComplementos = (l: Cfdi[]): DocComplemento[] => l.flatMap(p => (p.documentos ?? []).map(d => ({ p, d })))
+export const COLS_DOCS_COMPLEMENTO: Columna<DocComplemento>[] = [
+  { titulo: 'Complemento', valor: x => serieFolio(x.p), ancho: 14 }, { titulo: 'Estado', valor: x => ESTADO_LABEL[x.p.estado] ?? x.p.estado, ancho: 20 },
+  { titulo: 'Timbrado', valor: x => fechaCfdi(x.p), formato: 'fecha' }, { titulo: 'Pago', valor: x => x.p.payment_id ?? '' },
+  { titulo: 'Factura', valor: x => x.d.invoice_number }, { titulo: 'CFDI pagado (UUID)', valor: x => x.d.uuid ?? '', ancho: 38 },
+  { titulo: 'Parcialidad', valor: x => x.d.num_parcialidad ?? null, formato: 'entero', ancho: 10 }, { titulo: 'Saldo anterior', valor: x => x.d.saldo_anterior ?? null, formato: 'numero' },
+  { titulo: 'Pagado', valor: x => x.d.importe_pagado ?? null, formato: 'numero' }, { titulo: 'Saldo insoluto', valor: x => x.d.saldo_insoluto ?? null, formato: 'numero' },
+  { titulo: 'Moneda del CFDI', valor: x => x.d.moneda_dr ?? '', ancho: 10 }, { titulo: 'Equivalencia', valor: x => x.d.equivalencia ?? null, formato: 'numero' },
+]
+export const COLS_PENDIENTES: Columna<Pendiente>[] = [
+  { titulo: 'Factura', valor: f => f.invoice_number, ancho: 14 }, { titulo: 'Fecha', valor: f => f.fecha, formato: 'fecha' }, { titulo: 'Cliente', valor: f => f.cliente_nombre, ancho: 30 },
+  { titulo: 'Prebill', valor: f => f.prebill_id ?? null, formato: 'entero', ancho: 8 }, { titulo: 'Estado en Books', valor: f => f.status_books, ancho: 12 },
+  { titulo: 'Total', valor: f => f.total, formato: 'numero' }, { titulo: 'Saldo', valor: f => f.saldo, formato: 'numero' }, { titulo: 'Moneda', valor: f => f.moneda, ancho: 8 },
+  { titulo: 'Timbrado', valor: f => f.timbrado ?? 0, formato: 'numero' }, { titulo: 'Por timbrar', valor: f => f.saldo_por_timbrar ?? f.total, formato: 'numero' },
+  { titulo: 'Por qué está aquí', valor: f => f.motivo, ancho: 30 }, { titulo: 'Último CFDI', valor: f => f.ultimo_cfdi?.estado ? ESTADO_LABEL[f.ultimo_cfdi.estado] ?? f.ultimo_cfdi.estado : '', ancho: 20 },
+]
+export const COLS_PAGOS: Columna<Pago>[] = [
+  { titulo: 'Pago', valor: p => p.payment_number, ancho: 12 }, { titulo: 'Fecha', valor: p => p.fecha, formato: 'fecha' }, { titulo: 'Cliente', valor: p => p.cliente_nombre, ancho: 30 },
+  { titulo: 'Forma de pago', valor: p => p.forma_pago ?? '', ancho: 10 }, { titulo: 'Facturas', valor: p => p.documentos.map(d => d.invoice_number).join(', '), ancho: 24 },
+  { titulo: 'Monto', valor: p => p.monto, formato: 'numero' }, { titulo: 'Moneda', valor: p => p.moneda, ancho: 8 },
+  { titulo: 'Complementos necesarios', valor: p => p.complementos_necesarios ?? 1, formato: 'entero', ancho: 12 }, { titulo: 'Error del último intento', valor: p => p.error_ultimo_intento ?? '', ancho: 30 },
+]
+export const COLS_SALDOS: Columna<SaldoCfdi>[] = [
+  { titulo: 'Serie-folio', valor: s => serieFolio(s.c), ancho: 14 }, { titulo: 'Estado', valor: s => ESTADO_LABEL[s.c.estado] ?? s.c.estado, ancho: 20 },
+  { titulo: 'Prueba', valor: s => s.c.prueba ? 'Sí' : '', ancho: 8 }, { titulo: 'Timbrado', valor: s => fechaCfdi(s.c), formato: 'fecha' },
+  { titulo: 'Cliente', valor: s => s.c.cliente?.nombre ?? '', ancho: 30 }, { titulo: 'RFC receptor', valor: s => s.c.receptor_rfc ?? '', ancho: 15 },
+  { titulo: 'Facturas', valor: s => facturasCfdi(s.c).join(', '), ancho: 24 }, { titulo: 'Método', valor: s => s.c.metodo_pago ?? '', ancho: 8 },
+  { titulo: 'Moneda', valor: s => s.c.moneda ?? '', ancho: 8 }, { titulo: 'Total', valor: s => s.total, formato: 'numero' },
+  { titulo: 'Pagado con complemento', valor: s => s.complementado, formato: 'numero' }, { titulo: 'Saldo insoluto', valor: s => s.insoluto, formato: 'numero' },
+  { titulo: 'Cobrado sin complemento', valor: s => s.sinComplemento, formato: 'numero' }, { titulo: 'Por cobrar', valor: s => s.porCobrar, formato: 'numero' },
+  { titulo: 'Situación', valor: s => SITUACION_LABEL[s.situacion], ancho: 18 },
+  { titulo: 'Complementos', valor: s => s.complementos.map(x => `${x.serie_folio}${x.cuenta ? '' : ' (cancelado)'}`).join(', '), ancho: 24 },
+  { titulo: 'Pagos sin complemento', valor: s => s.cobros.map(x => `#${x.payment_number}${x.por_repartir ? ' (por repartir)' : ''}`).join(', '), ancho: 20 },
+  { titulo: 'UUID', valor: s => s.c.uuid ?? '', ancho: 38 },
+]
+export type ComplementoDeSaldo = { s: SaldoCfdi; x: ComplementoDe }
+export const complementosDeSaldos = (l: SaldoCfdi[]): ComplementoDeSaldo[] => l.flatMap(s => s.complementos.map(x => ({ s, x })))
+export const COLS_SALDOS_COMPLEMENTOS: Columna<ComplementoDeSaldo>[] = [
+  { titulo: 'CFDI', valor: r => serieFolio(r.s.c), ancho: 14 }, { titulo: 'UUID del CFDI', valor: r => r.s.c.uuid ?? '', ancho: 38 },
+  { titulo: 'Complemento', valor: r => r.x.serie_folio, ancho: 14 }, { titulo: 'Estado', valor: r => ESTADO_LABEL[r.x.estado] ?? r.x.estado, ancho: 20 },
+  { titulo: 'Cuenta en el saldo', valor: r => r.x.cuenta ? 'Sí' : 'No', ancho: 10 }, { titulo: 'Timbrado', valor: r => r.x.fecha, formato: 'fecha' },
+  { titulo: 'Parcialidad', valor: r => r.x.parcialidad, formato: 'entero', ancho: 10 }, { titulo: 'Saldo anterior', valor: r => r.x.saldo_anterior, formato: 'numero' },
+  { titulo: 'Pagado', valor: r => r.x.pagado, formato: 'numero' }, { titulo: 'Saldo insoluto', valor: r => r.x.insoluto, formato: 'numero' },
+  { titulo: 'Moneda', valor: r => r.s.c.moneda ?? '', ancho: 8 }, { titulo: 'UUID del complemento', valor: r => r.x.uuid ?? '', ancho: 38 },
+]
