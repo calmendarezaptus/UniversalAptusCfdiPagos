@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { AlertTriangle, Download, ExternalLink, FlaskConical, RefreshCw } from 'lucide-react'
+import { AlertTriangle, CloudUpload, Download, ExternalLink, FlaskConical, Paperclip, RefreshCw, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ThemeMenu } from '@/components/ThemeMenu'
@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils'
 import { inputCls, labelCls } from '@/lib/ui'
 import { MENU_URL, screenUrl, EMITIDOS_URL, PAGOS_URL, PENDIENTES_URL } from '@/lib/api'
 import {
-  abrirEnVentana, archivoPath, descargarBlob, ESTADO_CLS, ESTADO_LABEL, formatFecha, formatFechaHora, formatMoney, FUENTE_TC_LABEL, getArchivo, getRazones, monedasDestino, nombreArchivo,
+  abrirEnVentana, adjuntarCfdi, ADJUNTO_LABEL, archivoPath, cuentaAdjuntos, destinoAdjunto, ESTADO_ADJUNTO_LABEL, quitarAdjuntos, descargarBlob, ESTADO_CLS, ESTADO_LABEL, formatFecha, formatFechaHora, formatMoney, FUENTE_TC_LABEL, getArchivo, getRazones, monedasDestino, nombreArchivo,
   razonKey, RESULTADO_LABEL, usaTipoCambio, validarTcManual,
   type ArchivoCfdi, type Cancelacion, type Cfdi, type Estado, type FuenteTc, type OpcionesMoneda, type Proveedor, type RazonesCliente, type ReceptorId, type TipoCambioInfo,
 } from '@/lib/cfdi'
@@ -78,6 +78,10 @@ export function AvisoProveedor({ p, error }: { p: Proveedor | null; error: strin
       <b>Modo prueba</b>: los CFDI se timbran con el emisor <b>{p.emisor}</b> en el ambiente de pruebas y <b>no existen ante el SAT</b>.
       {p.momento && <span> Se timbra {p.momento === 'al_pagar' ? 'al cobrar (PUE)' : 'al facturar (PPD, con complementos de pago)'}.</span>}
       {p.api && !p.api.configurada && <span className="text-red-700"> Falta configurar la conexión con la API ({(p.api.faltan || []).join(', ')}).</span>}
+      {p.adjuntos && !p.adjuntos.adjuntar_en_books && <span className="text-red-700"> Los archivos no se están adjuntando en Books: quedan en cola hasta activarlo en la configuración del CFDI.</span>}
+      {p.adjuntos?.adjuntar_en_books && (!!p.adjuntos.pendientes || !!p.adjuntos.errores) && (
+        <span> Archivos por subir a Books: {p.adjuntos.pendientes ?? 0}{p.adjuntos.errores ? <span className="text-red-700">, con error: {p.adjuntos.errores}</span> : null} (se reintentan solos).</span>
+      )}
     </p>
   )
 }
@@ -117,6 +121,75 @@ export function Archivos({ org, c }: { org: string; c: Cfdi }) {
       {leyenda && <p className="text-[11px] text-slate-500">El PDF lleva la leyenda "{leyenda === 'cancelado' ? 'CANCELADO' : 'EN PROCESO DE CANCELACIÓN'}". El XML no cambia: el timbrado no se modifica.</p>}
       {c.pdf_pendiente && <p className="text-[11px] text-amber-800">El PDF todavía se está generando; vuelve a intentar en un momento.</p>}
       {error && <p role="alert" className="text-[11px] text-red-700">{error}</p>}
+    </div>
+  )
+}
+
+// Archivos del CFDI adjuntos en la factura o el pago en Books. ReportesSandbox los sube y los reintenta
+// solo; aquí se puede reintentar ya y, en un CFDI de prueba, quitarlos de Books.
+const ADJ_CLS: Record<string, string> = {
+  subido: 'border-emerald-200 bg-emerald-50 text-emerald-800', pendiente: 'border-amber-200 bg-amber-50 text-amber-800',
+  error: 'border-red-200 bg-red-50 text-red-700', eliminado: 'border-slate-200 bg-slate-50 text-slate-600',
+}
+export function AdjuntosBooks({ org, c, puedeEscribir, onCambio }: { org: string; c: Cfdi; puedeEscribir: boolean; onCambio: () => void | Promise<void> }) {
+  const [busy, setBusy] = useState('')
+  const [msg, setMsg] = useState<{ tipo: 'ok' | 'error'; texto: string } | null>(null)
+  const lista = c.adjuntos ?? []
+  const n = cuentaAdjuntos(lista)
+  const avisos = (c.avisos ?? []).filter(a => /ADJUNTO/i.test(a))
+  if (!lista.length && !avisos.length) return null
+  const correr = async (accion: 'adjuntar' | 'quitar') => {
+    if (busy) return
+    if (accion === 'quitar' && !window.confirm('¿Quitar de Books los archivos de este CFDI de prueba? Se borran los adjuntos de la factura o el pago; el CFDI no cambia.')) return
+    setBusy(accion); setMsg(null)
+    try {
+      const r = accion === 'adjuntar' ? await adjuntarCfdi(org, c.id) : await quitarAdjuntos(org, c.id)
+      const partes = accion === 'adjuntar'
+        ? [`Subidos: ${r.subidos ?? 0}`, r.pendientes ? `por subir: ${r.pendientes}` : '', r.errores ? `con error: ${r.errores}` : ''].filter(Boolean).join(', ')
+        : r.mensaje || 'Adjuntos quitados de Books.'
+      setMsg({ tipo: r.errores ? 'error' : 'ok', texto: [partes, ...(r.avisos ?? [])].join(' · ') })
+      await onCambio()
+    } catch (e) { setMsg({ tipo: 'error', texto: e instanceof Error ? e.message : 'No se pudo completar.' }) }
+    finally { setBusy('') }
+  }
+  const visibles = lista.filter(a => a.estado !== 'eliminado')
+  return (
+    <div className="rounded-lg border border-slate-200 p-2 space-y-1.5 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-semibold text-slate-700 flex items-center gap-1.5"><Paperclip className="w-3.5 h-3.5" />Archivos en Books
+          <span className="font-normal text-slate-500">{n.subidos} de {lista.length - n.eliminados} adjuntos{n.eliminados ? ` · ${n.eliminados} quitado(s)` : ''}</span></p>
+        {puedeEscribir && (
+          <div className="flex gap-2">
+            {n.porReintentar > 0 && <Button variant="outline" size="sm" className="h-7 gap-1.5 border-slate-200 text-xs" disabled={!!busy} onClick={() => void correr('adjuntar')}>
+              {busy === 'adjuntar' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <CloudUpload className="w-3.5 h-3.5" />}Subir ahora</Button>}
+            {c.prueba && n.subidos > 0 && <Button variant="outline" size="sm" className="h-7 gap-1.5 border-red-200 text-red-700 hover:bg-red-50 text-xs" disabled={!!busy} onClick={() => void correr('quitar')}
+              title="Solo CFDI de prueba: quita de Books los adjuntos para no dejarlos en facturas reales">
+              {busy === 'quitar' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}Quitar de Books</Button>}
+          </div>
+        )}
+      </div>
+      {!!visibles.length && (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[460px]">
+            <thead><tr className="border-b border-slate-200 text-left text-[11px] text-slate-500"><th className="py-1 pr-3 font-medium">Archivo</th><th className="py-1 pr-3 font-medium">Adjunto en</th><th className="py-1 pr-3 font-medium">Estado</th><th className="py-1 font-medium">Detalle</th></tr></thead>
+            <tbody className="divide-y divide-slate-100">{visibles.map(a => (
+              <tr key={`${a.tipo}-${a.entidad}-${a.entidad_id}`}>
+                <td className="py-1.5 pr-3">{ADJUNTO_LABEL[a.tipo] ?? a.tipo}<span className="block font-mono text-[10px] text-slate-500 break-all">{a.nombre}</span></td>
+                <td className="py-1.5 pr-3 whitespace-nowrap">{destinoAdjunto(a, c)}</td>
+                <td className="py-1.5 pr-3"><span className={cn('text-[10px] font-semibold rounded px-1.5 py-0.5 border whitespace-nowrap', ADJ_CLS[a.estado] ?? ADJ_CLS.error)}>{ESTADO_ADJUNTO_LABEL[a.estado] ?? a.estado}</span></td>
+                <td className="py-1.5 text-[11px] text-slate-600">
+                  {a.estado === 'subido' && a.subido_en ? `Subido ${formatFechaHora(a.subido_en)}${a.verificado_en ? ' · verificado' : ''}` : null}
+                  {a.estado !== 'subido' && a.error ? <span className="text-red-700">{a.error}</span> : null}
+                  {a.estado !== 'subido' && a.proximo_intento ? ` · próximo intento ${formatFechaHora(a.proximo_intento)}` : null}
+                  {a.estado !== 'subido' && a.intentos ? ` · ${a.intentos} intento(s)` : null}
+                </td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+      {!!avisos.length && <ul className="rounded border border-amber-200 bg-amber-50 p-1.5 text-[11px] text-amber-900 list-disc pl-5">{avisos.map(a => <li key={a}>{a}</li>)}</ul>}
+      {msg && <p role={msg.tipo === 'error' ? 'alert' : 'status'} className={cn('text-[11px]', msg.tipo === 'error' ? 'text-red-700' : 'text-emerald-700')}>{msg.texto}</p>}
     </div>
   )
 }

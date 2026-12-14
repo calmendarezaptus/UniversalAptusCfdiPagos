@@ -10,6 +10,30 @@ export interface Proveedor {
   proveedor: string; proveedor_nombre?: string; activo: boolean; modo?: string; emisor?: string; momento?: 'al_pagar' | 'al_facturar'
   api?: { configurada: boolean; faltan?: string[]; error?: string | null; host?: string }
   trabajos_en_curso?: unknown[]
+  adjuntos?: ResumenAdjuntos
+}
+// ── Archivos adjuntos en Books (ReportesSandbox ya no los guarda en disco) ──
+export type EstadoAdjunto = 'pendiente' | 'subido' | 'error' | 'eliminado'
+export interface Adjunto {
+  tipo: 'xml' | 'pdf' | 'acuse_xml'; entidad: 'invoice' | 'customerpayment'; entidad_id: string; en_books: boolean; estado: EstadoAdjunto
+  nombre: string; bytes?: number | null; subido_en?: string | null; verificado_en?: string | null; intentos?: number; error?: string | null; proximo_intento?: string | null
+}
+export interface ResumenAdjuntos { adjuntar_en_books: boolean; campo_uuid?: string | null; subidos?: number; pendientes?: number; errores?: number; aviso?: string | null }
+export interface ResultadoAdjuntar { subidos?: number; errores?: number; pendientes?: number; avisos?: string[]; mensaje?: string }
+export const ADJUNTO_LABEL: Record<Adjunto['tipo'], string> = { xml: 'XML', pdf: 'PDF', acuse_xml: 'Acuse de cancelación (XML)' }
+export const ESTADO_ADJUNTO_LABEL: Record<EstadoAdjunto, string> = { pendiente: 'Por subir', subido: 'En Books', error: 'Error', eliminado: 'Quitado' }
+// Cuántos hay en cada estado; `porReintentar` = pendientes + errores.
+export function cuentaAdjuntos(l: Adjunto[] = []) {
+  const n = (e: EstadoAdjunto) => l.filter(a => a.estado === e).length
+  return { subidos: n('subido'), pendientes: n('pendiente'), errores: n('error'), eliminados: n('eliminado'), porReintentar: n('pendiente') + n('error') }
+}
+// Dónde quedó cada adjunto: la factura (por número, si el CFDI la conoce) o el pago.
+export function destinoAdjunto(a: Adjunto, c: Pick<Cfdi, 'invoice_id' | 'invoice_number' | 'facturas' | 'documentos'>): string {
+  if (a.entidad === 'customerpayment') return 'Pago'
+  const num = c.facturas?.find(f => f.invoice_id === a.entidad_id)?.invoice_number
+    ?? (c.invoice_id === a.entidad_id ? c.invoice_number : null)
+    ?? c.documentos?.find(d => d.invoice_id === a.entidad_id)?.invoice_number
+  return num ? `Factura ${num}` : 'Factura'
 }
 export interface Pendiente {
   invoice_id: string; invoice_number: string; status_books: string; fecha: string; total: number; saldo: number; moneda: string
@@ -166,6 +190,7 @@ export interface Cfdi {
   sustitucion?: { cfdi_id_anterior: number; uuid_anterior: string; estado: string; error?: string | null } | null
   sustituido_por?: { cfdi_id: number; uuid?: string | null; estado?: Estado } | number | null
   error_api?: { code?: string; message?: string; status?: number; detalle?: unknown } | null; bloqueantes?: string[]
+  adjuntos?: Adjunto[]; avisos?: string[]
 }
 export interface Pago {
   payment_id: string; payment_number: string; fecha: string; monto: number; moneda: string; modo_pago_books?: string; forma_pago?: string
@@ -197,10 +222,10 @@ export async function read<T>(org: string, path: string, valid: (d: unknown) => 
 }
 
 // Red caída o respuesta sin la forma esperada = resultado incierto (puede que sí se haya timbrado).
-async function write<T>(org: string, path: string, body: unknown, ok: (d: unknown) => boolean): Promise<T> {
+async function write<T>(org: string, path: string, body: unknown, ok: (d: unknown) => boolean, method: 'POST' | 'DELETE' = 'POST'): Promise<T> {
   let response: Response
   try {
-    response = await fetch(url(org, path), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(60000) })
+    response = await fetch(url(org, path), { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(60000) })
   } catch {
     throw fail('Se perdió la respuesta. Revisa la lista de CFDI emitidos antes de volver a intentarlo.', true)
   }
@@ -336,6 +361,14 @@ export function partesPorConceptos(asignacion: Record<string, number>, n: number
 }
 export const etiquetaParte = (c: { modo?: string | null; parte?: number | null; partes?: number | null }) =>
   c.modo === 'agrupada' ? 'Agrupado' : c.parte && c.partes ? `Parte ${c.parte} de ${c.partes}` : c.modo && c.modo !== 'completa' ? MODO_LABEL[c.modo] ?? c.modo : ''
+
+// Adjuntos en Books: consultar, reintentar la subida y (solo CFDI de prueba) quitarlos de Books.
+export const getAdjuntos = (org: string, id: number) =>
+  read<{ cfdi_id: number; adjuntos: Adjunto[] }>(org, `cfdi/${id}/adjuntos`, d => isObj(d) && Array.isArray(d.adjuntos))
+export const getAdjuntosPendientes = (org: string) =>
+  read<ResumenAdjuntos & { total: number; archivos: (Adjunto & { cfdi_id?: number; en_cola?: boolean })[] }>(org, 'cfdi/adjuntos-pendientes', d => isObj(d) && Array.isArray(d.archivos))
+export const adjuntarCfdi = (org: string, id: number) => write<ResultadoAdjuntar>(org, `cfdi/${id}/adjuntar`, { confirmar: true }, isObj)
+export const quitarAdjuntos = (org: string, id: number) => write<ResultadoAdjuntar>(org, `cfdi/${id}/adjuntos`, { confirmar: true }, isObj, 'DELETE')
 
 export const cancelarCfdi = (org: string, id: number, motivo: string, sustituto?: string) =>
   write<{ registro?: Cfdi; api?: Record<string, unknown>; en_proceso?: boolean; mensaje?: string }>(org, `cfdi/${id}/cancelar`, { motivo, ...(motivo === '01' ? { sustituto } : {}), confirmar: true }, isObj)

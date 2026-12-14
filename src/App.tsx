@@ -247,7 +247,7 @@ function App() {
               )}
           </section>
         </div>
-        <p className="mt-4 text-[11px] text-slate-500 relative z-10">El complemento acredita el pago de facturas timbradas como PPD. Desde aquí no se escribe en Books.</p>
+        <p className="mt-4 text-[11px] text-slate-500 relative z-10">El complemento acredita el pago de facturas timbradas como PPD. Su XML y PDF se guardan como adjuntos en Books.</p>
       </Card>
       <StatusModal isOpen={modal.isOpen} onClose={!org ? undefined : () => setModal(m => ({ ...m, isOpen: false }))} type={modal.type} title={modal.title} message={modal.message} />
     </div>

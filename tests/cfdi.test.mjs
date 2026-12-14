@@ -178,3 +178,23 @@ test('fase 3: cuerpos de división, agrupado, sustituto y razones sociales', asy
     await assert.rejects(lib.timbrarAgrupado('1', ['7', '8'], false), e => e.uncertain === true)
   } finally { globalThis.fetch = original }
 })
+
+test('adjuntos en Books: conteo, destino y rutas de reintentar / quitar', async () => {
+  const adj = (estado, entidad = 'invoice', entidad_id = '11') => ({ tipo: 'xml', entidad, entidad_id, en_books: estado === 'subido', estado, nombre: 'x.xml' })
+  assert.deepEqual(lib.cuentaAdjuntos([adj('subido'), adj('pendiente'), adj('error'), adj('eliminado')]), { subidos: 1, pendientes: 1, errores: 1, eliminados: 1, porReintentar: 2 })
+  assert.deepEqual(lib.cuentaAdjuntos(), { subidos: 0, pendientes: 0, errores: 0, eliminados: 0, porReintentar: 0 })
+  const agrupado = { invoice_id: null, invoice_number: null, facturas: [{ invoice_id: '11', invoice_number: 'INV-000803' }, { invoice_id: '12', invoice_number: 'INV-000806' }] }
+  assert.equal(lib.destinoAdjunto(adj('subido', 'invoice', '12'), agrupado), 'Factura INV-000806')
+  assert.equal(lib.destinoAdjunto(adj('subido', 'invoice', '99'), { invoice_id: '99', invoice_number: 'INV-000590' }), 'Factura INV-000590')
+  assert.equal(lib.destinoAdjunto(adj('subido', 'invoice', '5'), { documentos: [{ invoice_id: '5', invoice_number: 'INV-000001' }] }), 'Factura INV-000001')
+  assert.equal(lib.destinoAdjunto(adj('subido', 'customerpayment', '7'), {}), 'Pago')
+  const original = globalThis.fetch
+  const calls = []
+  try {
+    globalThis.fetch = async (u, o = {}) => { calls.push([String(u), o.method ?? 'GET', o.body]); return new Response(JSON.stringify({ subidos: 1, errores: 0, pendientes: 0, adjuntos: [] }), { status: 200, headers: { 'content-type': 'application/json' } }) }
+    await lib.adjuntarCfdi('1', 15)
+    await lib.quitarAdjuntos('1', 15)
+    await lib.getAdjuntos('1', 15)
+    assert.deepEqual(calls.map(c => [c[0].replace(/^.*\/1\//, ''), c[1], c[2]]), [['cfdi/15/adjuntar', 'POST', '{"confirmar":true}'], ['cfdi/15/adjuntos', 'DELETE', '{"confirmar":true}'], ['cfdi/15/adjuntos', 'GET', undefined]])
+  } finally { globalThis.fetch = original }
+})
