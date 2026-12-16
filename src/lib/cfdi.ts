@@ -12,7 +12,11 @@ export interface Proveedor {
   api?: { configurada: boolean; faltan?: string[]; error?: string | null; host?: string }
   trabajos_en_curso?: unknown[]
   adjuntos?: ResumenAdjuntos
+  // Proveedor `hibrido`: API v2 de Aptus + la app de CFDI del despacho en Creator (sus CFDI se importan con origen `creator`).
+  hibrido?: { activo: boolean; creator?: { cuenta?: string; app?: string }; cancelar_ajenos?: string; revisar_antes_de_timbrar?: boolean; importados?: number }
 }
+// Proveedores cuyos CFDI se muestran con el aviso de modo prueba (timbrar sigue solo con `aptus`).
+export const esProveedorAptus = (p?: Proveedor | null) => p?.proveedor === 'aptus' || p?.proveedor === 'hibrido'
 // ── Archivos adjuntos en Books (ReportesSandbox ya no los guarda en disco) ──
 export type EstadoAdjunto = 'pendiente' | 'subido' | 'error' | 'eliminado'
 export interface Adjunto {
@@ -169,8 +173,11 @@ export interface DocumentoPago {
   facturas?: { invoice_id: string; invoice_number: string; importe: number }[]; modo?: ModoCfdi; parte?: number | null; partes?: number | null
   cfdi?: { cfdi_id: number; uuid: string; modo?: ModoCfdi; parte?: number | null; partes?: number | null; receptor_rfc?: string; razon_social_id?: number | null }[]
 }
+export type Origen = 'aptus' | 'interno' | 'creator'
+export const ORIGEN_LABEL: Record<Origen, string> = { aptus: 'Timbrado en Aptus', interno: 'Registro manual', creator: 'Importado de Creator' }
 export interface Cfdi {
-  id: number; tipo: 'I' | 'E' | 'P'; origen: 'aptus' | 'interno'; estado: Estado; trabajo_en_curso?: unknown
+  id: number; tipo: 'I' | 'E' | 'P'; origen: Origen; estado: Estado; trabajo_en_curso?: unknown
+  creator?: { id: string; reporte?: string; importado?: boolean } | null
   invoice_id: string | null; invoice_number: string | null; payment_id: string | null; prebill_id: number | null; cliente_id: string | null
   serie: string | null; folio: string | null; uuid: string | null; total: number | null; moneda: string | null; tipo_cambio?: number | null
   metodo_pago?: string | null; forma_pago?: string | null; fecha?: string | null; fecha_timbrado?: string | null; status_sat?: string | null
@@ -600,7 +607,7 @@ export function totalesSaldos(l: SaldoCfdi[]) {
 }
 
 // ── Columnas de Excel de cada reporte ──
-const ORIGEN = (c: Cfdi) => c.origen === 'interno' ? 'Registro manual' : 'Timbrado en Aptus'
+const ORIGEN = (c: Cfdi) => ORIGEN_LABEL[c.origen] ?? c.origen
 const pagadoComplemento = (c: Cfdi) => r2((c.documentos ?? []).reduce((s, d) => s + Number(d.importe_pagado ?? 0), 0))
 export const COLS_CFDI: Columna<Cfdi>[] = [
   { titulo: 'Serie-folio', valor: serieFolio, ancho: 14 }, { titulo: 'Tipo', valor: c => TIPO_LABEL[c.tipo] ?? c.tipo, ancho: 12 },

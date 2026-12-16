@@ -284,3 +284,12 @@ test('adjuntos en Books: conteo, destino y rutas de reintentar / quitar', async 
     assert.deepEqual(calls.map(c => [c[0].replace(/^.*\/1\//, ''), c[1], c[2]]), [['cfdi/15/adjuntar', 'POST', '{"confirmar":true}'], ['cfdi/15/adjuntos', 'DELETE', '{"confirmar":true}'], ['cfdi/15/adjuntos', 'GET', undefined]])
   } finally { globalThis.fetch = original }
 })
+
+test('proveedor hibrido: se muestra como Aptus (modo prueba) y los CFDI de Creator tienen su etiqueta', () => {
+  assert.equal(lib.esProveedorAptus({ proveedor: 'aptus', activo: true }), true)
+  assert.equal(lib.esProveedorAptus({ proveedor: 'hibrido', activo: true }), true)
+  assert.equal(lib.esProveedorAptus({ proveedor: 'creator', activo: true }), false)
+  assert.equal(lib.esProveedorAptus(null), false)
+  assert.equal(lib.ORIGEN_LABEL.creator, 'Importado de Creator')
+  assert.equal(lib.listaQuery({ origen: 'creator' }), '?origen=creator')
+})
