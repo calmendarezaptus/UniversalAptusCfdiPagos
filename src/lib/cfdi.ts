@@ -61,8 +61,8 @@ export type MonedaCfdi = 'factura' | 'mxn' | 'usd' | 'eur'
 export type FuenteTc = 'books' | 'banxico' | 'manual'
 // receptor_id: ausente = el de omisión del cliente; 'principal' = el cliente padre; número = razón social hija.
 export type ReceptorId = number | 'principal'
-// concepto_unico: true = un solo concepto de honorarios, false = detallado; ausente = lo que sugiera el servidor.
-export interface OpcionesMoneda { moneda?: MonedaCfdi; tc_fuente?: FuenteTc; tipo_cambio?: string; receptor_id?: ReceptorId; concepto_unico?: boolean }
+// concepto_unico: la clave del concepto (p. ej. 'honorarios') = un solo concepto; '' = detallado; ausente = lo que sugiera el servidor.
+export interface OpcionesMoneda { moneda?: MonedaCfdi; tc_fuente?: FuenteTc; tipo_cambio?: string; receptor_id?: ReceptorId; concepto_unico?: string }
 // Monedas a las que se puede timbrar una factura: la suya, de MXN a USD/EUR y de USD/EUR a MXN (USD↔EUR no).
 export function monedasDestino(monedaFactura?: string | null): { v: MonedaCfdi; label: string }[] {
   const m = (monedaFactura || 'MXN').toUpperCase()
@@ -159,8 +159,9 @@ export interface Preparado {
   idempotency_key?: string; cfdi_existentes?: Cfdi[]; puede_timbrar: boolean; bloqueantes: string[]; avisos: string[]
   moneda_factura?: string; moneda_cfdi?: string; conversion?: string | null; requiere_confirmar_tipo_cambio?: boolean
   // Solo en las instancias que lo usan (Ava Firm): si viene, la pantalla ofrece "un solo concepto / detallado".
-  concepto_unico_sugerido?: boolean | number | string | null
-  opciones?: { moneda?: MonedaCfdi; tc_fuente?: FuenteTc; tipo_cambio?: number | null; receptor_id?: ReceptorId | null }; tipo_cambio_info?: TipoCambioInfo | null; tipo_cambio_p?: number | null
+  concepto_unico_sugerido?: { clave: string; nombre: string } | null
+  concepto_unico_origen?: 'omision' | 'elegido' | 'detallado_elegido' | 'detallado' | null
+  opciones?: { moneda?: MonedaCfdi; tc_fuente?: FuenteTc; tipo_cambio?: number | null; receptor_id?: ReceptorId | null; concepto_unico?: string | null }; tipo_cambio_info?: TipoCambioInfo | null; tipo_cambio_p?: number | null
   // fase 3
   cliente?: { id: string; nombre: string }; receptor_id?: ReceptorId | null; receptor_fuente?: string
   modo?: ModoCfdi; total_factura?: number; timbrado?: number; saldo_por_timbrar?: number; porcion?: Porcion; lineas?: LineaFactura[]
@@ -260,7 +261,7 @@ export function opcionesQuery(o: OpcionesMoneda = {}, { conMoneda = true } = {})
   const q = new URLSearchParams()
   if (conMoneda && o.receptor_id !== undefined) q.set('receptor_id', String(o.receptor_id))
   if (conMoneda && o.moneda) q.set('moneda', o.moneda)
-  if (conMoneda && o.concepto_unico !== undefined) q.set('concepto_unico', o.concepto_unico ? '1' : '0')
+  if (conMoneda && o.concepto_unico !== undefined) q.set('concepto_unico', o.concepto_unico)
   if (o.tc_fuente) q.set('tc_fuente', o.tc_fuente)
   if (o.tc_fuente === 'manual' && o.tipo_cambio?.trim()) q.set('tipo_cambio', o.tipo_cambio.trim())
   return q.toString()
@@ -304,7 +305,7 @@ function cuerpoMoneda(o: OpcionesMoneda, confirmarTc: boolean, conMoneda: boolea
   const b: Record<string, unknown> = {}
   if (conMoneda && o.receptor_id !== undefined) b.receptor_id = o.receptor_id
   if (conMoneda && o.moneda) b.moneda = o.moneda
-  if (conMoneda && o.concepto_unico !== undefined) b.concepto_unico = o.concepto_unico ? 1 : 0
+  if (conMoneda && o.concepto_unico !== undefined) b.concepto_unico = o.concepto_unico
   if (o.tc_fuente) b.tc_fuente = o.tc_fuente
   if (o.tc_fuente === 'manual' && o.tipo_cambio?.trim()) b.tipo_cambio = o.tipo_cambio.trim()
   if (confirmarTc) b.confirmar_tipo_cambio = true
