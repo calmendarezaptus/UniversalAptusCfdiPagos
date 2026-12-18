@@ -50,7 +50,7 @@ test('normalizar: opciones, vista previa y operación del servidor', () => {
   const o = lib.normalizarOpciones({ activo: true, fecha_hoy: '2026-12-17', modo_omision: 'Transferencia bancaria', cuenta_omision: { account_id: '77' },
     modos_pago: [{ modo: 'Transferencia bancaria', forma_sat: '03' }, 'Efectivo'], cuentas: [{ account_id: '77', account_name: 'BBVA', currency_code: 'MXN' }],
     moneda_base: 'usd', facturas: [{ invoice_id: '11', invoice_number: 'INV-1', saldo: 10, moneda: 'mxn', cfdi: [{ uuid: 'U' }], lleva_complemento: false, nota: 'PUE' }, { invoice_id: '12', saldo: 0 }] })
-  assert.deepEqual(o.modos, [{ modo: 'Transferencia bancaria', forma_sat: '03' }, { modo: 'Efectivo', forma_sat: null }])
+  assert.deepEqual(o.modos, [{ modo: 'Transferencia bancaria', nombre: 'Transferencia bancaria', forma_sat: '03' }, { modo: 'Efectivo', nombre: 'Efectivo', forma_sat: null }])
   assert.deepEqual(o.cuentas, [{ id: '77', nombre: 'BBVA', moneda: 'MXN' }])
   assert.equal(o.cuenta_omision, '77'); assert.equal(o.facturas.length, 1); assert.equal(o.facturas[0].uuid, 'U'); assert.equal(o.facturas[0].lleva_complemento, false); assert.equal(o.facturas[0].moneda, 'MXN'); assert.equal(o.moneda_base, 'USD')
   const p = lib.normalizarPreparado({ se_puede_registrar: true, bloqueantes: [], avisos: ['a'], pago_propuesto: { folio: 'PAG-1', monto: 10, moneda: 'MXN' }, complemento: { avisos: ['a', 'b'], documentos: [] } })
@@ -70,4 +70,17 @@ test('esperarOperacion: sigue hasta terminar o hasta que el complemento queda en
   assert.deepEqual(vistos, ['creando_pago', 'pago_creado', 'timbrando', 'completada'])
   const enMarcha = await lib.esperarOperacion('1', 'op', {}, async () => lib.normalizarOperacion({ operacion_id: 'op', estado: 'complemento_iniciado', complemento: { cfdi_id: 7 } }), async () => {})
   assert.deepEqual(enMarcha.cfdi_ids, [7])
+})
+
+test('contrato en vivo de Ava Firm: opciones y preparar', () => {
+  const o = lib.normalizarOpciones({ activo: true, modos_pago: [{ modo: 'Bank Transfer', forma: '03', nombre: 'Transferencia' }], modo_omision: 'Bank Transfer', cuenta_deposito_omision: null, fecha_omision: '2026-12-18',
+    cuentas_deposito: [{ account_id: '358', account_name: 'Fondos sin depositar', account_type: 'cash', currency_code: 'USD' }],
+    facturas: [{ invoice_id: '44', invoice_number: '000044', moneda: 'MXN', total: 4640, saldo: 4640, cfdi: [{ cfdi_id: 24, uuid: 'U44', metodo_pago: 'PPD' }], lleva_complemento: true }, { invoice_id: '35', saldo: 13920, cfdi: [], lleva_complemento: false }] })
+  assert.deepEqual(o.modos, [{ modo: 'Bank Transfer', nombre: 'Transferencia', forma_sat: '03' }])
+  assert.equal(o.modo_omision, 'Bank Transfer'); assert.equal(o.cuenta_omision, null); assert.equal(o.fecha_hoy, '2026-12-18')
+  assert.deepEqual(o.cuentas, [{ id: '358', nombre: 'Fondos sin depositar', moneda: 'USD' }])
+  assert.equal(o.facturas[0].uuid, 'U44'); assert.equal(o.facturas[1].uuid, null); assert.equal(o.moneda_base, null)
+  const p = lib.normalizarPreparado({ se_puede_registrar: false, bloqueantes: ['falta tipo_cambio'], avisos: [],
+    pago_propuesto: { payment_number: null, amount: 1000, currency_code: 'MXN', exchange_rate: 0.0581, payment_mode: 'Bank Transfer', date: '2026-12-18', cuenta_deposito_id: '358', forma_pago_sat: '03', moneda_base: 'USD' }, complemento: { documentos: [] } })
+  assert.deepEqual(p.pago, { folio: null, monto: 1000, moneda: 'MXN', fecha: '2026-12-18', modo_pago: 'Bank Transfer', forma_pago: '03', cuenta: null, cuenta_id: '358', tipo_cambio: 0.0581, moneda_base: 'USD' })
 })

@@ -11,7 +11,7 @@ const str = (...v: unknown[]) => { for (const x of v) if ((typeof x === 'string'
 const numero = (...v: unknown[]) => { for (const x of v) if (x !== null && x !== undefined && x !== '' && Number.isFinite(Number(x))) return Number(x); return null }
 
 export interface ClientePago { customer_id: string; nombre: string }
-export interface ModoPago { modo: string; forma_sat: string | null }
+export interface ModoPago { modo: string; nombre: string; forma_sat: string | null } // modo: el de Books (se manda); nombre: para mostrar
 export interface CuentaPago { id: string; nombre: string; moneda: string | null }
 export interface FacturaSaldo {
   invoice_id: string; invoice_number: string; fecha: string | null; moneda: string; total: number | null; saldo: number
@@ -23,8 +23,8 @@ export interface OpcionesPago {
   moneda_base: string | null // moneda base de Books (USD en Ava Firm): un pago en otra moneda pide tipo de cambio
 }
 export function normalizarOpciones(d: Obj): OpcionesPago {
-  const modos = (Array.isArray(d.modos_pago) ? d.modos_pago : []).map((m: any): ModoPago => typeof m === 'string' ? { modo: m, forma_sat: null }
-    : { modo: str(m?.modo, m?.nombre, m?.payment_mode, m?.name), forma_sat: str(m?.forma_sat, m?.forma_pago, m?.forma) || null }).filter((m: ModoPago) => m.modo)
+  const modos = (Array.isArray(d.modos_pago) ? d.modos_pago : []).map((m: any): ModoPago => typeof m === 'string' ? { modo: m, nombre: m, forma_sat: null }
+    : { modo: str(m?.modo, m?.payment_mode, m?.nombre, m?.name), nombre: str(m?.nombre, m?.modo, m?.payment_mode, m?.name), forma_sat: str(m?.forma_sat, m?.forma_pago, m?.forma) || null }).filter((m: ModoPago) => m.modo)
   const cuentas = (Array.isArray(d.cuentas_deposito) ? d.cuentas_deposito : Array.isArray(d.cuentas) ? d.cuentas : []).map((c: any): CuentaPago => ({
     id: str(c?.cuenta_deposito_id, c?.account_id, c?.cuenta_id, c?.id), nombre: str(c?.nombre, c?.account_name, c?.name) || 'Cuenta', moneda: str(c?.moneda, c?.currency_code) || null,
   })).filter((c: CuentaPago) => c.id)
@@ -33,16 +33,17 @@ export function normalizarOpciones(d: Obj): OpcionesPago {
     moneda: (str(f?.moneda, f?.currency_code) || 'MXN').toUpperCase(), total: numero(f?.total), saldo: numero(f?.saldo, f?.balance) ?? 0,
     uuid: str(f?.uuid, Array.isArray(f?.cfdi) ? f.cfdi.find((c: any) => c?.uuid)?.uuid : f?.cfdi?.uuid) || null, lleva_complemento: f?.lleva_complemento !== false, nota: str(f?.nota) || null,
   })).filter((f: FacturaSaldo) => f.invoice_id && f.saldo > 0)
-  const cuentaOm = isObj(d.cuenta_omision) ? str(d.cuenta_omision.cuenta_deposito_id, d.cuenta_omision.account_id, d.cuenta_omision.id) : str(d.cuenta_omision)
+  const om = d.cuenta_deposito_omision ?? d.cuenta_omision
+  const cuentaOm = isObj(om) ? str(om.cuenta_deposito_id, om.account_id, om.id) : str(om)
   const modoOm = isObj(d.modo_omision) ? str(d.modo_omision.modo, d.modo_omision.nombre) : str(d.modo_omision)
-  return { activo: d.activo !== false, motivo: str(d.motivo, d.mensaje) || null, modos, cuentas, modo_omision: modoOm || null, cuenta_omision: cuentaOm || null, fecha_hoy: str(d.fecha_hoy) || null, facturas,
+  return { activo: d.activo !== false, motivo: str(d.motivo, d.mensaje) || null, modos, cuentas, modo_omision: modoOm || null, cuenta_omision: cuentaOm || null, fecha_hoy: str(d.fecha_omision, d.fecha_hoy) || null, facturas,
     moneda_base: str(d.moneda_base, d.base_currency, d.base_currency_code).toUpperCase() || null }
 }
 
 // Vista previa: el pago propuesto (folio provisional) y el complemento.
 export interface PagoPreparado {
   se_puede_registrar: boolean; bloqueantes: string[]; avisos: string[]
-  pago: { folio: string | null; monto: number | null; moneda: string | null; fecha: string | null; modo_pago: string | null; forma_pago: string | null; cuenta: string | null; tipo_cambio: number | null }
+  pago: { folio: string | null; monto: number | null; moneda: string | null; fecha: string | null; modo_pago: string | null; forma_pago: string | null; cuenta: string | null; cuenta_id: string | null; tipo_cambio: number | null; moneda_base: string | null }
   complemento: (Preparado & { sin_complemento?: { invoice_number: string; motivo: string }[] }) | null
 }
 export function normalizarPreparado(d: Obj): PagoPreparado {
@@ -54,7 +55,8 @@ export function normalizarPreparado(d: Obj): PagoPreparado {
     avisos: [...new Set([...(Array.isArray(d.avisos) ? d.avisos : []), ...(Array.isArray(c?.avisos) ? c.avisos : [])].map(String))],
     pago: {
       folio: str(p.folio, p.payment_number) || null, monto: numero(p.monto, p.amount), moneda: str(p.moneda, p.currency_code) || null, fecha: str(p.fecha, p.date) || null,
-      modo_pago: str(p.modo_pago, p.payment_mode) || null, forma_pago: str(p.forma_pago, p.forma_sat) || null, cuenta: str(p.cuenta, p.cuenta_deposito, p.account_name) || null, tipo_cambio: numero(p.tipo_cambio, p.exchange_rate),
+      modo_pago: str(p.modo_pago, p.payment_mode) || null, forma_pago: str(p.forma_pago_sat, p.forma_pago, p.forma_sat) || null, cuenta: str(p.cuenta, p.cuenta_deposito, p.account_name) || null, cuenta_id: str(p.cuenta_deposito_id, p.account_id) || null,
+      tipo_cambio: numero(p.tipo_cambio, p.exchange_rate), moneda_base: str(p.moneda_base, d.moneda_base).toUpperCase() || null,
     },
     complemento: c ? ({ bloqueantes: [], avisos: [], puede_timbrar: true, ...c } as unknown as PagoPreparado['complemento']) : null,
   }

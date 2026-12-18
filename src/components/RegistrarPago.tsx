@@ -46,11 +46,14 @@ export function RegistrarPago({ org, motivoSinTimbrar, onCerrar, onCambio }: {
       .catch(e => setFacs({ l: [], loading: false, error: mensaje(e, 'No se pudieron cargar las facturas.') }))
   }
 
-  const monedaBase = ops.o?.moneda_base ?? null
+  // La moneda base de Books llega en opciones o, si no, en la primera vista previa (pago_propuesto.moneda_base).
+  const [baseVista, setBaseVista] = useState<string | null>(null)
+  const monedaBase = ops.o?.moneda_base ?? baseVista
   const val = useMemo(() => validarFormPago(f, facs.l, undefined, monedaBase), [f, facs.l, monedaBase])
   const clave = val.cuerpo ? JSON.stringify(val.cuerpo) : ''
   // Vista previa de exactamente este cuerpo; cualquier cambio la invalida y pide una nueva clave de idempotencia.
   const [prev, setPrev] = useState<{ clave: string; d: PagoPreparado | null; loading: boolean; error: string; idem: string }>({ clave: '', d: null, loading: false, error: '', idem: '' })
+  useEffect(() => { if (prev.d?.pago.moneda_base) setBaseVista(prev.d.pago.moneda_base) }, [prev.d])
   const vigente = prev.clave === clave && !!prev.d
   const [confirmarTc, setConfirmarTc] = useState(false)
   useEffect(() => { setConfirmarTc(false) }, [clave])
@@ -179,7 +182,7 @@ export function RegistrarPago({ org, motivoSinTimbrar, onCerrar, onCambio }: {
               <label className="text-xs text-slate-600 space-y-1"><span>Modo de pago</span>
                 <select className={sel} value={f.modo_pago} onChange={e => setF(v => ({ ...v, modo_pago: e.target.value }))}>
                   <option value="">Elige el modo de pago</option>
-                  {(ops.o?.modos ?? []).map(m => <option key={m.modo} value={m.modo}>{m.modo}{m.forma_sat ? ` · forma SAT ${m.forma_sat}` : ''}</option>)}
+                  {(ops.o?.modos ?? []).map(m => <option key={m.modo} value={m.modo}>{m.nombre}{m.forma_sat ? ` · forma SAT ${m.forma_sat}` : ''}</option>)}
                 </select></label>
               <label className="text-xs text-slate-600 space-y-1"><span className="flex items-center gap-1"><Landmark className="w-3.5 h-3.5" />Cuenta de depósito</span>
                 <select className={sel} value={f.cuenta_deposito_id} onChange={e => setF(v => ({ ...v, cuenta_deposito_id: e.target.value }))}>
@@ -212,7 +215,7 @@ export function RegistrarPago({ org, motivoSinTimbrar, onCerrar, onCambio }: {
         <div className="space-y-3 rounded-lg border border-slate-200 p-3" inert={bloqueado}>
           <Mensajes bloqueantes={d.bloqueantes} avisos={d.avisos} titulo="No se puede registrar todavía:" />
           <p className="text-xs text-slate-600">Pago {d.pago.folio ? <><b>{d.pago.folio}</b> <span className="text-slate-400">(folio provisional)</span> · </> : ''}{formatMoney(d.pago.monto ?? val.total, d.pago.moneda ?? val.moneda)} · {formatFecha(d.pago.fecha ?? f.fecha)}
-            {d.pago.modo_pago ? ` · ${d.pago.modo_pago}` : ''}{d.pago.forma_pago ? ` (forma ${d.pago.forma_pago})` : ''}{d.pago.cuenta ? ` · ${d.pago.cuenta}` : ''}{d.pago.tipo_cambio ? ` · TC ${d.pago.tipo_cambio}` : ''}</p>
+            {d.pago.modo_pago ? ` · ${ops.o?.modos.find(m => m.modo === d.pago.modo_pago)?.nombre ?? d.pago.modo_pago}` : ''}{d.pago.forma_pago ? ` (forma ${d.pago.forma_pago})` : ''}{d.pago.cuenta || d.pago.cuenta_id ? ` · ${d.pago.cuenta ?? ops.o?.cuentas.find(c => c.id === d.pago.cuenta_id)?.nombre ?? d.pago.cuenta_id}` : ''}{d.pago.tipo_cambio ? ` · TC ${d.pago.tipo_cambio}` : ''}</p>
           {!comp && <p className="text-xs text-amber-700">Este pago no lleva complemento: solo se registra en Books.</p>}
           {!!docs.length && (
             <div className="overflow-x-auto">
