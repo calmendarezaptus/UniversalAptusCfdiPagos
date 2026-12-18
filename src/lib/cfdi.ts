@@ -294,7 +294,14 @@ export const prepararFactura = (org: string, invoiceId: string, o: OpcionesMoned
   read<Preparado>(org, conQuery(`cfdi/preparar/${encodeURIComponent(invoiceId)}`, opcionesQuery(o)), d => isObj(d) && Array.isArray(d.bloqueantes))
 export const prepararComplemento = (org: string, paymentId: string, o: OpcionesMoneda = {}) =>
   read<Preparado>(org, conQuery(`cfdi/complemento/preparar/${encodeURIComponent(paymentId)}`, opcionesQuery(o, { conMoneda: false })), d => isObj(d) && Array.isArray(d.bloqueantes))
-export const borradorPath = (invoiceId: string, o: OpcionesMoneda = {}) => conQuery(`cfdi/preparar/${encodeURIComponent(invoiceId)}/borrador`, opcionesQuery(o))
+// Vista previa (borrador sin timbrar) en PDF o XML.
+export type FormatoBorrador = 'pdf' | 'xml'
+const unirQuery = (...q: string[]) => q.filter(Boolean).join('&')
+export const borradorPath = (invoiceId: string, o: OpcionesMoneda = {}, formato: FormatoBorrador = 'pdf') =>
+  conQuery(`cfdi/preparar/${encodeURIComponent(invoiceId)}/borrador`, unirQuery(opcionesQuery(o), formato === 'xml' ? 'formato=xml' : ''))
+// Complemento de un pago; `complemento` = cuál, si el pago se separa por receptor (1 por omisión).
+export const borradorComplementoPath = (paymentId: string, o: OpcionesMoneda = {}, complemento = 1, formato: FormatoBorrador = 'pdf') =>
+  conQuery(`cfdi/complemento/preparar/${encodeURIComponent(paymentId)}/borrador`, unirQuery(opcionesQuery(o, { conMoneda: false }), `formato=${formato}`, complemento > 1 ? `complemento=${complemento}` : ''))
 export const getCancelable = (org: string, id: number, motivo?: string, sustituto?: string) => {
   const q = new URLSearchParams()
   if (motivo) q.set('motivo', motivo)
@@ -428,6 +435,29 @@ export async function getArchivo(org: string, path: string): Promise<Blob> {
     throw new Error(typeof data?.error === 'string' ? data.error : `No se pudo obtener el archivo (HTTP ${response.status}).`)
   }
   return response.blob()
+}
+// Vista previa por POST (división, agrupado, complemento con reparto): mismo manejo de errores que getArchivo.
+export async function postArchivo(org: string, path: string, body: unknown): Promise<Blob> {
+  let response: Response
+  try { response = await fetch(url(org, path), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(40000) }) } catch { throw new Error('No hay conexión con el servicio de CFDI.') }
+  const type = response.headers.get('content-type') || ''
+  if (!response.ok || /json/.test(type)) {
+    const data = await response.json().catch(() => null)
+    throw new Error(typeof data?.error === 'string' ? data.error : `No se pudo generar la vista previa (HTTP ${response.status}).`)
+  }
+  return response.blob()
+}
+export const borradorDivision = (org: string, invoiceId: string, div: CuerpoDivision, o: OpcionesMoneda = {}, parte = 1, formato: FormatoBorrador = 'pdf') =>
+  postArchivo(org, `cfdi/preparar-division/borrador?formato=${formato}`, { invoice_id: invoiceId, ...div, ...cuerpoMoneda(o, false, true), parte })
+export const borradorAgrupado = (org: string, invoiceIds: string[], consolidar: boolean, o: OpcionesMoneda = {}, formato: FormatoBorrador = 'pdf') =>
+  postArchivo(org, `cfdi/preparar-agrupado/borrador?formato=${formato}`, { invoice_ids: invoiceIds, consolidar, ...cuerpoMoneda(o, false, true) })
+export const borradorComplementoManual = (org: string, paymentId: string, documentos: DocumentoManual[], o: OpcionesMoneda = {}, complemento = 1, formato: FormatoBorrador = 'pdf') =>
+  postArchivo(org, `cfdi/complemento/preparar/${encodeURIComponent(paymentId)}/borrador?formato=${formato}`, { documentos, ...cuerpoMoneda(o, false, false), complemento })
+// Abre la vista previa en otra pestaña (se abre antes de pedirla para que el navegador no la bloquee).
+export async function abrirVistaPrevia(obtener: () => Promise<Blob>, nombre: string): Promise<void> {
+  const win = window.open('', '_blank')
+  win?.document.write('<p style="font-family:sans-serif;color:#555;padding:24px">Generando la vista previa…</p>')
+  try { abrirEnVentana(win, await obtener(), nombre) } catch (e) { win?.close(); throw e }
 }
 export function descargarBlob(blob: Blob, nombre: string) {
   const href = URL.createObjectURL(blob)

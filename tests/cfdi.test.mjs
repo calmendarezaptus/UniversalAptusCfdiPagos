@@ -293,3 +293,10 @@ test('proveedor hibrido: se muestra como Aptus (modo prueba) y los CFDI de Creat
   assert.equal(lib.ORIGEN_LABEL.creator, 'Importado de Creator')
   assert.equal(lib.listaQuery({ origen: 'creator' }), '?origen=creator')
 })
+
+test('vista previa PDF/XML: rutas del borrador', () => {
+  assert.equal(lib.borradorPath('123'), 'cfdi/preparar/123/borrador')
+  assert.equal(lib.borradorPath('123', { moneda: 'usd' }, 'xml'), 'cfdi/preparar/123/borrador?moneda=usd&formato=xml')
+  assert.equal(lib.borradorComplementoPath('9'), 'cfdi/complemento/preparar/9/borrador?formato=pdf')
+  assert.equal(lib.borradorComplementoPath('9', { tc_fuente: 'banxico', moneda: 'usd' }, 2, 'xml'), 'cfdi/complemento/preparar/9/borrador?tc_fuente=banxico&formato=xml&complemento=2')
+})

@@ -9,11 +9,12 @@ import { Button } from '@/components/ui/button'
 import { StatusModal, type StatusModalType } from '@/components/StatusModal'
 import { AvisoProveedor, BarraFiltros, Encabezado, EstadoBadge, Mensajes, MonedaTc, NavCfdi, urlEmitido } from '@/components/Comun'
 import { ResultadoCfdis } from '@/components/Fase3'
+import { BotonesVistaPrevia } from '@/components/VistaPrevia'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { gradientBtnCls, inputCls, useTheme } from '@/lib/ui'
 import {
-  clientesDe, clientesDePagos, COLS_CFDI, COLS_DOCS_COMPLEMENTO, COLS_PAGOS, describirFiltro, docsComplementos, ESTADO_LABEL, esperarTrabajo, etiquetaParte, facturasCfdi, filtrarCfdis, filtrarPagos,
+  borradorComplementoManual, borradorComplementoPath, clientesDe, clientesDePagos, getArchivo, COLS_CFDI, COLS_DOCS_COMPLEMENTO, COLS_PAGOS, describirFiltro, docsComplementos, ESTADO_LABEL, esperarTrabajo, etiquetaParte, facturasCfdi, filtrarCfdis, filtrarPagos,
   formatFecha, formatMoney, getCfdis, getPagos, idsDeTrabajo, monedasDe, getProveedor, prepararComplemento, prepararComplementoManual, serieFolio,
   timbrarComplemento, timbrarComplementoManual,
   type Cfdi, type DocumentoManual, type Estado, type FiltroCfdi, type OpcionesMoneda, type Pago, type Preparado, type Proveedor,
@@ -75,6 +76,7 @@ function App() {
   const detalleRef = useRef<HTMLDivElement>(null)
   const [opts, setOpts] = useState<OpcionesMoneda>({})
   const [confirmarTc, setConfirmarTc] = useState(false)
+  const [compVer, setCompVer] = useState(1) // qué complemento se ve en la vista previa PDF/XML (pago separado por receptor)
   const cargar = async (paymentId: string, o: OpcionesMoneda, docs: DocumentoManual[] | null = null) => {
     if (!org) return
     setPrep(x => ({ data: x.data, loading: true, error: '' }))
@@ -82,7 +84,7 @@ function App() {
     catch (e) { setPrep({ data: null, loading: false, error: e instanceof Error ? e.message : 'No se pudo preparar el complemento.' }) }
   }
   const elegir = async (p: Pago) => {
-    setSel(p.payment_id); setResultado([]); setManual(null); setOpts({}); setConfirmarTc(false); setPrep({ data: null, loading: true, error: '' })
+    setSel(p.payment_id); setCompVer(1); setResultado([]); setManual(null); setOpts({}); setConfirmarTc(false); setPrep({ data: null, loading: true, error: '' })
     setTimeout(() => detalleRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
     await cargar(p.payment_id, {})
   }
@@ -285,7 +287,16 @@ function App() {
                     </div>
                   )}
                   {d.receptor && !d.separado && <p className="text-xs text-slate-600">Receptor: {d.receptor.nombre} · {d.receptor.rfc || <span className="text-red-600">sin RFC</span>} · régimen {d.receptor.regimen_fiscal || '—'} · CP {d.receptor.cp || '—'}</p>}
-                  <div className="flex justify-end border-t border-slate-100 pt-3">
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3">
+                    {(d.complementos?.length ?? 0) > 1 && (
+                      <select aria-label="Complemento para la vista previa" className={cn(inputCls, 'h-10 px-2 border text-xs w-auto')} value={compVer} onChange={e => setCompVer(Number(e.target.value))}>
+                        {d.complementos!.map(x => <option key={x.complemento} value={x.complemento}>Complemento {x.complemento} · {x.receptor?.rfc || x.receptor?.nombre || 'receptor'}</option>)}
+                      </select>
+                    )}
+                    <BotonesVistaPrevia key={sel ?? ''} disabled={!d.puede_timbrar || prep.loading || timbrando || !!errorManual}
+                      title={!d.puede_timbrar ? 'Primero resuelve lo que impide timbrar' : errorManual || undefined}
+                      obtener={f => { const docs = documentosManual(); const n = Math.min(compVer, d.complementos?.length || 1); return docs ? borradorComplementoManual(org!, sel!, docs, opts, n, f) : getArchivo(org!, borradorComplementoPath(sel!, opts, n, f)) }}
+                      nombre={f => `Borrador-complemento-${pago?.payment_number ?? sel}${(d.complementos?.length ?? 0) > 1 ? '-' + compVer : ''}.${f}`} />
                     <Button className={cn('h-10 gap-1.5 border-0', gradientBtnCls)} disabled={!d.puede_timbrar || !puedeTimbrar || timbrando || prep.loading || resultado.some(c => c.estado === 'vigente') || !!errorManual || (!!d.requiere_confirmar_tipo_cambio && !confirmarTc)} onClick={() => void timbrar()}>
                       {timbrando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Stamp className="w-4 h-4" />}{(d.complementos?.length ?? 0) > 1 ? `Timbrar ${d.complementos!.length} complementos` : 'Timbrar complemento'}
                     </Button>
