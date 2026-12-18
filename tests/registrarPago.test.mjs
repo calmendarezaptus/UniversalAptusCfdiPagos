@@ -84,3 +84,13 @@ test('contrato en vivo de Ava Firm: opciones y preparar', () => {
     pago_propuesto: { payment_number: null, amount: 1000, currency_code: 'MXN', exchange_rate: 0.0581, payment_mode: 'Bank Transfer', date: '2026-12-18', cuenta_deposito_id: '358', forma_pago_sat: '03', moneda_base: 'USD' }, complemento: { documentos: [] } })
   assert.deepEqual(p.pago, { folio: null, monto: 1000, moneda: 'MXN', fecha: '2026-12-18', modo_pago: 'Bank Transfer', forma_pago: '03', cuenta: null, cuenta_id: '358', tipo_cambio: 0.0581, moneda_base: 'USD' })
 })
+
+test('tipo de cambio sugerido: lo da el servidor en moneda base por 1 unidad del pago (no se invierte aquí)', () => {
+  const t = lib.normalizarTipoCambio({ moneda_base: 'usd', moneda: 'MXN', tipo_cambio: 0.050085, fuente: 'banxico', fix: 19.966, fecha_fix: '2026-12-17' }, 'MXN')
+  assert.deepEqual(t, { moneda_base: 'USD', moneda: 'MXN', requiere: true, valor: 0.050085, fix: 19.966, fecha_fix: '2026-12-17', fuente: 'banxico', error: null })
+  assert.equal(lib.tcTexto(t.valor), '0.050085'); assert.equal(lib.tcTexto(1 / 19.966), '0.050085')
+  const igual = lib.normalizarTipoCambio({ moneda_base: 'USD', tipo_cambio: 1 }, 'usd')
+  assert.equal(igual.requiere, false)
+  const sinBx = lib.normalizarTipoCambio({ moneda_base: 'USD', moneda: 'MXN', tipo_cambio: null, banxico_error: 'sin FIX' }, 'MXN')
+  assert.equal(sinBx.requiere, true); assert.equal(sinBx.valor, null); assert.equal(sinBx.error, 'sin FIX')
+})

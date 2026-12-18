@@ -5,12 +5,13 @@ import { Input } from '@/components/ui/input'
 import { SearchSelect } from '@/components/SearchSelect'
 import { Mensajes } from '@/components/Comun'
 import { ResultadoCfdis } from '@/components/Fase3'
+import { BotonesVistaPrevia } from '@/components/VistaPrevia'
 import { cn } from '@/lib/utils'
 import { gradientBtnCls, inputCls } from '@/lib/ui'
 import { esperarTrabajo, formatFecha, formatMoney, getCfdi, nuevaSolicitud, type Cfdi } from '@/lib/cfdi'
 import {
-  accionOperacion, esperarOperacion, ETAPA_LABEL, pideTipoCambio, getClientesPago, getOperacion, getOperaciones, getOpcionesPago, hoyIso, OPERACION_TERMINADA, pagoCreado, prepararPago, registrarPago, validarFormPago,
-  type ClientePago, type FacturaSaldo, type FormPago, type OperacionPago, type OpcionesPago, type PagoPreparado,
+  accionOperacion, borradorPagoNuevo, esperarOperacion, ETAPA_LABEL, getTipoCambioPago, monedaDe, pideTipoCambio, tcTexto, getClientesPago, getOperacion, getOperaciones, getOpcionesPago, hoyIso, OPERACION_TERMINADA, pagoCreado, prepararPago, registrarPago, validarFormPago,
+  type ClientePago, type FacturaSaldo, type FormPago, type OperacionPago, type OpcionesPago, type PagoPreparado, type TipoCambioPago,
 } from '@/lib/registrarPago'
 
 const th = 'py-1.5 pr-3 font-medium text-[11px] text-slate-500 text-left'
@@ -39,16 +40,33 @@ export function RegistrarPago({ org, motivoSinTimbrar, onCerrar, onCambio }: {
     void cargarRecientes()
   }, [org]) // eslint-disable-line react-hooks/exhaustive-deps
   const elegirCliente = (id: string) => {
-    setF(x => ({ ...x, customer_id: id, importes: {}, tipo_cambio: '' }))
+    setF(x => ({ ...x, customer_id: id, importes: {}, tipo_cambio: '' })); setTcAuto(true)
     if (!id) { setFacs({ l: [], loading: false, error: '' }); return }
     setFacs({ l: [], loading: true, error: '' })
     getOpcionesPago(org, id).then(o => setFacs({ l: o.facturas, loading: false, error: '' }))
       .catch(e => setFacs({ l: [], loading: false, error: mensaje(e, 'No se pudieron cargar las facturas.') }))
   }
 
-  // La moneda base de Books llega en opciones o, si no, en la primera vista previa (pago_propuesto.moneda_base).
+  // Tipo de cambio sugerido (FIX de Banxico) para la fecha y la moneda del pago; se llena solo mientras no lo cambies a mano.
+  const monedaPago = monedaDe(facs.l, f.importes)
+  const claveTc = f.customer_id && Object.keys(f.importes).length && /^\d{4}-\d{2}-\d{2}$/.test(f.fecha) ? `${f.fecha}|${monedaPago}` : ''
+  const [tc, setTc] = useState<{ clave: string; d: TipoCambioPago | null; loading: boolean; error: string }>({ clave: '', d: null, loading: false, error: '' })
+  const [tcAuto, setTcAuto] = useState(true)
+  useEffect(() => {
+    if (!claveTc) return
+    let vivo = true
+    setTc({ clave: claveTc, d: null, loading: true, error: '' })
+    getTipoCambioPago(org, f.fecha, monedaPago)
+      .then(d => { if (vivo) setTc({ clave: claveTc, d, loading: false, error: '' }) })
+      .catch(e => { if (vivo) setTc({ clave: claveTc, d: null, loading: false, error: mensaje(e, 'No se pudo consultar el tipo de cambio.') }) })
+    return () => { vivo = false }
+  }, [org, claveTc]) // eslint-disable-line react-hooks/exhaustive-deps
+  const tcVigente = tc.clave === claveTc ? tc.d : null
+  const tcSugerido = tcVigente?.requiere && tcVigente.valor ? tcTexto(tcVigente.valor) : ''
+  useEffect(() => { if (tcAuto && tcSugerido) setF(v => (v.tipo_cambio === tcSugerido ? v : { ...v, tipo_cambio: tcSugerido })) }, [tcAuto, tcSugerido])
+  // La moneda base de Books llega en opciones, con el tipo de cambio sugerido o en la primera vista previa (pago_propuesto.moneda_base).
   const [baseVista, setBaseVista] = useState<string | null>(null)
-  const monedaBase = ops.o?.moneda_base ?? baseVista
+  const monedaBase = ops.o?.moneda_base ?? tcVigente?.moneda_base ?? baseVista
   const val = useMemo(() => validarFormPago(f, facs.l, undefined, monedaBase), [f, facs.l, monedaBase])
   const clave = val.cuerpo ? JSON.stringify(val.cuerpo) : ''
   // Vista previa de exactamente este cuerpo; cualquier cambio la invalida y pide una nueva clave de idempotencia.
@@ -56,7 +74,8 @@ export function RegistrarPago({ org, motivoSinTimbrar, onCerrar, onCambio }: {
   useEffect(() => { if (prev.d?.pago.moneda_base) setBaseVista(prev.d.pago.moneda_base) }, [prev.d])
   const vigente = prev.clave === clave && !!prev.d
   const [confirmarTc, setConfirmarTc] = useState(false)
-  useEffect(() => { setConfirmarTc(false) }, [clave])
+  const [compVer, setCompVer] = useState(1)
+  useEffect(() => { setConfirmarTc(false); setCompVer(1) }, [clave])
   const verPrevia = async () => {
     if (!val.cuerpo) return
     const k = clave
@@ -191,7 +210,18 @@ export function RegistrarPago({ org, motivoSinTimbrar, onCerrar, onCambio }: {
                 </select></label>
               {(
                 <label className="text-xs text-slate-600 space-y-1"><span>{pideTipoCambio(val.moneda, monedaBase) ? `Tipo de cambio del pago (${val.moneda} → ${monedaBase || 'MXN'})` : 'Tipo de cambio (opcional)'}</span>
-                  <Input inputMode="decimal" className={inputCls} placeholder={monedaBase && monedaBase !== 'MXN' && val.moneda === 'MXN' ? monedaBase + ' por 1 MXN, p. ej. 0.0581' : 'MXN por 1 ' + val.moneda + ', p. ej. 17.2530'} value={f.tipo_cambio} onChange={e => setF(v => ({ ...v, tipo_cambio: e.target.value }))} /></label>
+                  <Input inputMode="decimal" className={inputCls} placeholder={monedaBase && monedaBase !== 'MXN' && val.moneda === 'MXN' ? monedaBase + ' por 1 MXN, p. ej. 0.0581' : 'MXN por 1 ' + val.moneda + ', p. ej. 17.2530'} value={f.tipo_cambio} onChange={e => { setTcAuto(false); setF(v => ({ ...v, tipo_cambio: e.target.value })) }} />
+                  {tc.loading && tc.clave === claveTc && <span data-tc-nota className="block text-[11px] text-slate-500">Consultando el FIX de Banxico…</span>}
+                  {tcVigente?.requiere && tcVigente.valor && (
+                    <span data-tc-nota className="block text-[11px] text-slate-500">
+                      {tcVigente.fix ? <>FIX de Banxico{tcVigente.fecha_fix ? ` del ${formatFecha(tcVigente.fecha_fix)}` : ''}: {tcVigente.fix} MXN por USD → </> : 'Sugerido: '}
+                      <b>{tcSugerido}</b> {tcVigente.moneda_base} por 1 {tcVigente.moneda}.
+                      {f.tipo_cambio !== tcSugerido && <> Lo cambiaste a mano. <button type="button" className="underline text-theme-text" onClick={() => { setTcAuto(true); setF(v => ({ ...v, tipo_cambio: tcSugerido })) }}>Usar el de Banxico</button></>}
+                    </span>
+                  )}
+                  {tcVigente?.requiere && !tcVigente.valor && <span data-tc-nota className="block text-[11px] text-amber-700">Banxico no dio el tipo de cambio{tcVigente.error ? ` (${tcVigente.error})` : ''}: escríbelo a mano.</span>}
+                  {tc.error && tc.clave === claveTc && <span data-tc-nota className="block text-[11px] text-slate-500">No se pudo traer el tipo de cambio de Banxico: escríbelo a mano.</span>}
+                </label>
               )}
               <label className="text-xs text-slate-600 space-y-1"><span>Referencia (opcional)</span>
                 <Input className={inputCls} maxLength={100} placeholder="Folio de la transferencia, cheque…" value={f.referencia} onChange={e => setF(v => ({ ...v, referencia: e.target.value }))} /></label>
@@ -238,6 +268,17 @@ export function RegistrarPago({ org, motivoSinTimbrar, onCerrar, onCambio }: {
               <input type="checkbox" className="mt-0.5" checked={confirmarTc} onChange={e => setConfirmarTc(e.target.checked)} />
               Confirmo el tipo de cambio {comp?.tipo_cambio_info?.valor} aunque se aleja {comp?.tipo_cambio_info?.desviacion_vs_fix_pct}% del FIX de Banxico.
             </label>
+          )}
+          {comp && vigente && (
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {(comp.complementos?.length ?? 0) > 1 && (
+                <select aria-label="Complemento para la vista previa" className={cn(inputCls, 'px-2 border h-9 text-xs')} value={compVer} onChange={e => setCompVer(Number(e.target.value))}>
+                  {comp.complementos!.map((k, i) => <option key={i} value={i + 1}>Complemento {i + 1}{k.receptor?.rfc ? ` · ${k.receptor.rfc}` : ''}</option>)}
+                </select>
+              )}
+              <BotonesVistaPrevia key={`${clave}|${compVer}`} disabled={!val.cuerpo || d.bloqueantes.length > 0 || trabajando} title={d.bloqueantes.length ? 'Resuelve lo que impide registrar para ver el complemento.' : undefined}
+                obtener={fmt => borradorPagoNuevo(org, val.cuerpo!, compVer, fmt)} nombre={fmt => `Borrador-complemento-pago-nuevo${compVer > 1 ? `-${compVer}` : ''}.${fmt}`} />
+            </div>
           )}
           {!op && (
             <div className="flex justify-end">

@@ -2,7 +2,7 @@
 // todo a ReportesSandbox, que crea el pago en Books y timbra (modo prueba). Contrato de ReportesSandbox
 // (2026-12-17): opciones, preparar, registrar, operacion/:id (+ reintentar / descartar) y operaciones.
 // Las respuestas se normalizan aquí: si el servidor cambia un nombre de campo, solo se toca este archivo.
-import { formatMoney, idsDeTrabajo, read, url, type Preparado, type Trabajo } from '@/lib/cfdi'
+import { formatMoney, idsDeTrabajo, postArchivo, read, url, type FormatoBorrador, type Preparado, type Trabajo } from '@/lib/cfdi'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Obj = Record<string, any>
@@ -61,6 +61,28 @@ export function normalizarPreparado(d: Obj): PagoPreparado {
     complemento: c ? ({ bloqueantes: [], avisos: [], puede_timbrar: true, ...c } as unknown as PagoPreparado['complemento']) : null,
   }
 }
+
+// Tipo de cambio sugerido para el pago (FIX de Banxico), ya expresado como lo pide Books:
+// moneda base por 1 unidad del pago (en Ava Firm, USD por 1 MXN = 1 / FIX). Lo calcula el servidor; aquí no se invierte.
+export interface TipoCambioPago { moneda_base: string | null; moneda: string; requiere: boolean; valor: number | null; fix: number | null; fecha_fix: string | null; fuente: string | null; error: string | null }
+export function normalizarTipoCambio(d: Obj, moneda: string): TipoCambioPago {
+  const bx: Obj = isObj(d.banxico) ? d.banxico : {}
+  const base = str(d.moneda_base, d.base_currency).toUpperCase() || null
+  const m = (str(d.moneda) || moneda).toUpperCase()
+  const valor = numero(d.tipo_cambio, d.valor, d.sugerido)
+  return {
+    moneda_base: base, moneda: m, requiere: typeof d.requiere === 'boolean' ? d.requiere : !!base && base !== m,
+    valor: valor !== null && valor > 0 ? valor : null, fix: numero(d.fix, d.tipo_cambio_fix, bx.tipo_cambio), fecha_fix: str(d.fecha_fix, bx.fecha_fix) || null,
+    fuente: str(d.fuente) || null, error: str(d.error, d.banxico_error) || null,
+  }
+}
+export const getTipoCambioPago = (org: string, fecha: string, moneda: string) =>
+  read<Obj>(org, `pagos/tipo-cambio?fecha=${encodeURIComponent(fecha)}&moneda=${encodeURIComponent(moneda)}`, isObj).then(d => normalizarTipoCambio(d, moneda))
+// Hasta 6 decimales, sin ceros de sobra (lo que se escribe en el campo).
+export const tcTexto = (n: number) => String(Number(n.toFixed(6)))
+// Vista previa del complemento (PDF o XML) del pago que todavía no está en Books. No escribe.
+export const borradorPagoNuevo = (org: string, cuerpo: CuerpoPago, complemento: number, formato: FormatoBorrador) =>
+  postArchivo(org, `pagos/preparar/borrador?formato=${formato}`, { ...cuerpo, ...(complemento > 1 ? { complemento } : {}) })
 
 export type EstadoOperacion = 'nueva' | 'creando_pago' | 'pago_creado' | 'timbrando' | 'complemento_iniciado' | 'completada' | 'error_pago' | 'error_complemento' | 'descartada'
 export const OPERACION_TERMINADA: string[] = ['completada', 'error_pago', 'error_complemento', 'descartada']
