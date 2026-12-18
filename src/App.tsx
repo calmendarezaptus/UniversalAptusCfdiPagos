@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import 'animate.css'
 import { Toaster, toast } from 'sonner'
-import { CheckCircle2, HandCoins, Info, Loader2, Printer, RefreshCw, Stamp } from 'lucide-react'
+import { CheckCircle2, HandCoins, Info, Loader2, Plus, Printer, RefreshCw, Stamp } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import { EncabezadoImpresion, imprimir } from '@/components/Exportar'
 import { BotonExcel, encabezadoLibro, hoy } from '@/components/ExportarExcel'
@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { StatusModal, type StatusModalType } from '@/components/StatusModal'
 import { AvisoProveedor, BarraFiltros, Encabezado, EstadoBadge, Mensajes, MonedaTc, NavCfdi, urlEmitido } from '@/components/Comun'
 import { ResultadoCfdis } from '@/components/Fase3'
+import { RegistrarPago } from '@/components/RegistrarPago'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { gradientBtnCls, inputCls, useTheme } from '@/lib/ui'
@@ -30,6 +31,12 @@ function App() {
   const [prov, setProv] = useState<{ p: Proveedor | null; error: string }>({ p: null, error: '' })
   useEffect(() => { if (org) getProveedor(org).then(p => setProv({ p, error: '' })).catch(e => setProv({ p: null, error: e instanceof Error ? e.message : 'No se pudo consultar el proveedor.' })) }, [org])
   const puedeTimbrar = prov.p?.proveedor === 'aptus' && prov.p.activo && prov.p.api?.configurada !== false
+  // Por qué no se puede timbrar (ni registrar un pago con su complemento) desde aquí, o null.
+  const motivoSinTimbrar = puedeTimbrar ? null : !prov.p ? (prov.error || 'Consultando el proveedor de CFDI…')
+    : prov.p.proveedor === 'hibrido' ? 'Con el proveedor híbrido el timbrado desde esta pantalla aún no está habilitado.'
+    : prov.p.proveedor !== 'aptus' ? 'Este despacho no timbra con Aptus.' : !prov.p.activo ? 'El CFDI con Aptus está desactivado en este despacho.' : 'Falta configurar la conexión con el servicio de timbrado.'
+  // Registrar un pago nuevo (en Books) y su complemento: ocupa el panel de la derecha.
+  const [registrando, setRegistrando] = useState(false)
 
   const [data, setData] = useState<{ pagos: Pago[]; ppd: number; hechos: Cfdi[] } | null>(null)
   const [loading, setLoading] = useState(false)
@@ -82,7 +89,7 @@ function App() {
     catch (e) { setPrep({ data: null, loading: false, error: e instanceof Error ? e.message : 'No se pudo preparar el complemento.' }) }
   }
   const elegir = async (p: Pago) => {
-    setSel(p.payment_id); setResultado([]); setManual(null); setOpts({}); setConfirmarTc(false); setPrep({ data: null, loading: true, error: '' })
+    setRegistrando(false); setSel(p.payment_id); setResultado([]); setManual(null); setOpts({}); setConfirmarTc(false); setPrep({ data: null, loading: true, error: '' })
     setTimeout(() => detalleRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
     await cargar(p.payment_id, {})
   }
@@ -129,7 +136,7 @@ function App() {
       <Card className="w-full bg-gradient-to-b from-[#F3F9FD] to-white border border-slate-200 rounded-[20px] overflow-hidden p-3 sm:p-5 lg:p-8 print:p-0 print:border-0 print:shadow-none print:rounded-none print:bg-none print:bg-white relative animate__animated animate__fadeIn animate__faster">
         <div className="absolute top-0 left-0 right-0 h-15 bg-gradient-to-b from-theme-light to-transparent pointer-events-none z-0 print:hidden"></div>
         <Encabezado icon={HandCoins} titulo="Complementos de pago" subtitulo="Pagos de Books a facturas PPD que necesitan su complemento de pago" theme={theme} setTheme={setTheme}
-          acciones={<Button variant="outline" onClick={() => void load()} disabled={loading} className="flex-1 lg:flex-none h-11 px-4 rounded-lg border-slate-200 text-slate-700 gap-2"><RefreshCw className={cn('w-4 h-4', loading && 'animate-spin')} />Actualizar</Button>} />
+          acciones={<><Button onClick={() => { setRegistrando(true); setSel(null); setTimeout(() => detalleRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50) }} disabled={!org || timbrando} className={cn('flex-1 lg:flex-none h-11 px-4 rounded-lg gap-2 border-0', gradientBtnCls)}><Plus className="w-4 h-4" />Registrar pago</Button><Button variant="outline" onClick={() => void load()} disabled={loading} className="flex-1 lg:flex-none h-11 px-4 rounded-lg border-slate-200 text-slate-700 gap-2"><RefreshCw className={cn('w-4 h-4', loading && 'animate-spin')} />Actualizar</Button></>} />
         <NavCfdi actual="pagos" />
         <AvisoProveedor p={prov.p} error={prov.error} />
         {prov.p?.proveedor === 'aptus' && prov.p.momento === 'al_pagar' && (
@@ -215,7 +222,8 @@ function App() {
           </div>
 
           <section ref={detalleRef} className="border border-slate-200 rounded-xl bg-white p-3 sm:p-4 min-w-0 print:hidden">
-            {!sel ? <p className="text-sm text-slate-500 flex items-center gap-1.5"><Info className="w-4 h-4" />Elige un pago para ver su complemento.</p>
+            {registrando && org ? <RegistrarPago org={org} motivoSinTimbrar={motivoSinTimbrar} onCerrar={() => setRegistrando(false)} onCambio={() => void load()} />
+              : !sel ? <p className="text-sm text-slate-500 flex items-center gap-1.5"><Info className="w-4 h-4" />Elige un pago para ver su complemento, o registra uno nuevo.</p>
               : prep.loading ? <p role="status" className="text-sm text-slate-600 flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin text-theme-text" />Armando el complemento…</p>
               : prep.error ? <p role="alert" className="text-sm text-red-700">{prep.error}</p>
               : d && (
