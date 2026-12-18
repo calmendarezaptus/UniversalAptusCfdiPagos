@@ -86,8 +86,13 @@ test('contrato en vivo de Ava Firm: opciones y preparar', () => {
 })
 
 test('tipo de cambio sugerido: lo da el servidor en moneda base por 1 unidad del pago (no se invierte aquí)', () => {
+  // Respuesta real del servidor de Ava Firm (2026-12-18).
+  const vivo = lib.normalizarTipoCambio({ moneda: 'MXN', moneda_base: 'USD', fecha: '2026-12-18', tipo_cambio: 0.050186, fuente: 'banxico_fix', fix: [{ moneda: 'USD', valor: 19.9257, fecha_fix: '2026-12-17', fecha_solicitada: '2026-12-18' }], formula: 'USD por 1 MXN = 1 / FIX USD 19.9257 = 0.050186' }, 'MXN')
+  assert.deepEqual(vivo, { moneda_base: 'USD', moneda: 'MXN', requiere: true, valor: 0.050186, fix: 19.9257, fecha_fix: '2026-12-17', fuente: 'banxico_fix', formula: 'USD por 1 MXN = 1 / FIX USD 19.9257 = 0.050186', error: null })
+  const mismaMoneda = lib.normalizarTipoCambio({ moneda: 'USD', moneda_base: 'USD', tipo_cambio: 1, fuente: 'misma_moneda', fix: [], formula: 'El pago está en la moneda base (USD): tipo de cambio 1.' }, 'USD')
+  assert.equal(mismaMoneda.requiere, false); assert.equal(mismaMoneda.fix, null)
   const t = lib.normalizarTipoCambio({ moneda_base: 'usd', moneda: 'MXN', tipo_cambio: 0.050085, fuente: 'banxico', fix: 19.966, fecha_fix: '2026-12-17' }, 'MXN')
-  assert.deepEqual(t, { moneda_base: 'USD', moneda: 'MXN', requiere: true, valor: 0.050085, fix: 19.966, fecha_fix: '2026-12-17', fuente: 'banxico', error: null })
+  assert.deepEqual(t, { moneda_base: 'USD', moneda: 'MXN', requiere: true, valor: 0.050085, fix: 19.966, fecha_fix: '2026-12-17', fuente: 'banxico', formula: null, error: null })
   assert.equal(lib.tcTexto(t.valor), '0.050085'); assert.equal(lib.tcTexto(1 / 19.966), '0.050085')
   const igual = lib.normalizarTipoCambio({ moneda_base: 'USD', tipo_cambio: 1 }, 'usd')
   assert.equal(igual.requiere, false)

@@ -64,16 +64,19 @@ export function normalizarPreparado(d: Obj): PagoPreparado {
 
 // Tipo de cambio sugerido para el pago (FIX de Banxico), ya expresado como lo pide Books:
 // moneda base por 1 unidad del pago (en Ava Firm, USD por 1 MXN = 1 / FIX). Lo calcula el servidor; aquí no se invierte.
-export interface TipoCambioPago { moneda_base: string | null; moneda: string; requiere: boolean; valor: number | null; fix: number | null; fecha_fix: string | null; fuente: string | null; error: string | null }
+// Servidor de Ava Firm (2026-12-18): { moneda, moneda_base, fecha, tipo_cambio, fuente, fix: [{ moneda, valor, fecha_fix, fecha_solicitada }], formula }.
+export interface TipoCambioPago { moneda_base: string | null; moneda: string; requiere: boolean; valor: number | null; fix: number | null; fecha_fix: string | null; fuente: string | null; formula: string | null; error: string | null }
 export function normalizarTipoCambio(d: Obj, moneda: string): TipoCambioPago {
-  const bx: Obj = isObj(d.banxico) ? d.banxico : {}
+  // fix: lista de FIX usados (el de USD primero); antes se aceptaba un número o banxico{}.
+  const fixes: Obj[] = Array.isArray(d.fix) ? d.fix.filter(isObj) : []
+  const bx: Obj = fixes.find(x => str(x.moneda).toUpperCase() === 'USD') ?? fixes[0] ?? (isObj(d.banxico) ? d.banxico : {})
   const base = str(d.moneda_base, d.base_currency).toUpperCase() || null
   const m = (str(d.moneda) || moneda).toUpperCase()
   const valor = numero(d.tipo_cambio, d.valor, d.sugerido)
   return {
     moneda_base: base, moneda: m, requiere: typeof d.requiere === 'boolean' ? d.requiere : !!base && base !== m,
-    valor: valor !== null && valor > 0 ? valor : null, fix: numero(d.fix, d.tipo_cambio_fix, bx.tipo_cambio), fecha_fix: str(d.fecha_fix, bx.fecha_fix) || null,
-    fuente: str(d.fuente) || null, error: str(d.error, d.banxico_error) || null,
+    valor: valor !== null && valor > 0 ? valor : null, fix: numero(bx.valor, bx.tipo_cambio, Array.isArray(d.fix) ? null : d.fix, d.tipo_cambio_fix), fecha_fix: str(bx.fecha_fix, d.fecha_fix) || null,
+    fuente: str(d.fuente) || null, formula: str(d.formula) || null, error: str(d.error, d.banxico_error) || null,
   }
 }
 export const getTipoCambioPago = (org: string, fecha: string, moneda: string) =>

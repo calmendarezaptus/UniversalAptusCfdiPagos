@@ -216,6 +216,7 @@ export function RegistrarPago({ org, motivoSinTimbrar, onCerrar, onCambio }: {
                     <span data-tc-nota className="block text-[11px] text-slate-500">
                       {tcVigente.fix ? <>FIX de Banxico{tcVigente.fecha_fix ? ` del ${formatFecha(tcVigente.fecha_fix)}` : ''}: {tcVigente.fix} MXN por USD → </> : 'Sugerido: '}
                       <b>{tcSugerido}</b> {tcVigente.moneda_base} por 1 {tcVigente.moneda}.
+                      {tcVigente.formula && <span className="block text-slate-400">{tcVigente.formula}</span>}
                       {f.tipo_cambio !== tcSugerido && <> Lo cambiaste a mano. <button type="button" className="underline text-theme-text" onClick={() => { setTcAuto(true); setF(v => ({ ...v, tipo_cambio: tcSugerido })) }}>Usar el de Banxico</button></>}
                     </span>
                   )}
