@@ -62,7 +62,10 @@ export type FuenteTc = 'books' | 'banxico' | 'manual'
 // receptor_id: ausente = el de omisión del cliente; 'principal' = el cliente padre; número = razón social hija.
 export type ReceptorId = number | 'principal'
 // concepto_unico: la clave del concepto (p. ej. 'honorarios') = un solo concepto; '' = detallado; ausente = lo que sugiera el servidor.
-export interface OpcionesMoneda { moneda?: MonedaCfdi; tc_fuente?: FuenteTc; tipo_cambio?: string; receptor_id?: ReceptorId; concepto_unico?: string }
+// fiscales: datos fiscales que el usuario cambia al timbrar; solo van los que cambió (ausente = los de Books / la razón social).
+export interface DatosFiscales { metodo_pago?: 'PUE' | 'PPD'; forma_pago?: string; uso_cfdi?: string; regimen_fiscal?: string }
+export const CAMPOS_FISCALES = ['metodo_pago', 'forma_pago', 'uso_cfdi', 'regimen_fiscal'] as const
+export interface OpcionesMoneda { moneda?: MonedaCfdi; tc_fuente?: FuenteTc; tipo_cambio?: string; receptor_id?: ReceptorId; concepto_unico?: string; fiscales?: DatosFiscales }
 // Monedas a las que se puede timbrar una factura: la suya, de MXN a USD/EUR y de USD/EUR a MXN (USD↔EUR no).
 export function monedasDestino(monedaFactura?: string | null): { v: MonedaCfdi; label: string }[] {
   const m = (monedaFactura || 'MXN').toUpperCase()
@@ -262,6 +265,7 @@ export function opcionesQuery(o: OpcionesMoneda = {}, { conMoneda = true } = {})
   if (conMoneda && o.receptor_id !== undefined) q.set('receptor_id', String(o.receptor_id))
   if (conMoneda && o.moneda) q.set('moneda', o.moneda)
   if (conMoneda && o.concepto_unico !== undefined) q.set('concepto_unico', o.concepto_unico)
+  if (conMoneda) for (const k of CAMPOS_FISCALES) { const v = o.fiscales?.[k]; if (v) q.set(k, v) }
   if (o.tc_fuente) q.set('tc_fuente', o.tc_fuente)
   if (o.tc_fuente === 'manual' && o.tipo_cambio?.trim()) q.set('tipo_cambio', o.tipo_cambio.trim())
   return q.toString()
@@ -306,6 +310,7 @@ function cuerpoMoneda(o: OpcionesMoneda, confirmarTc: boolean, conMoneda: boolea
   if (conMoneda && o.receptor_id !== undefined) b.receptor_id = o.receptor_id
   if (conMoneda && o.moneda) b.moneda = o.moneda
   if (conMoneda && o.concepto_unico !== undefined) b.concepto_unico = o.concepto_unico
+  if (conMoneda) for (const k of CAMPOS_FISCALES) { const v = o.fiscales?.[k]; if (v) b[k] = v }
   if (o.tc_fuente) b.tc_fuente = o.tc_fuente
   if (o.tc_fuente === 'manual' && o.tipo_cambio?.trim()) b.tipo_cambio = o.tipo_cambio.trim()
   if (confirmarTc) b.confirmar_tipo_cambio = true
