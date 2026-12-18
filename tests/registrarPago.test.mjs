@@ -12,46 +12,57 @@ const lib = await import(toModule(read('../src/lib/registrarPago.ts').replace("f
 const FACTURAS = [
   { invoice_id: '11', invoice_number: 'INV-1', moneda: 'MXN', total: 1160, saldo: 1160 },
   { invoice_id: '12', invoice_number: 'INV-2', moneda: 'MXN', total: 2320, saldo: 500.5 },
+  { invoice_id: '13', invoice_number: 'INV-3', moneda: 'USD', total: 100, saldo: 100 },
 ]
-const base = { cliente_id: '9', fecha: '2026-12-15', forma_pago: '03', cuenta_id: '77', moneda: 'MXN', tipo_cambio: '', referencia: '', importes: { 11: '1160', 12: '500.50' } }
+const base = { customer_id: '9', fecha: '2026-12-15', modo_pago: 'Transferencia bancaria', cuenta_deposito_id: '77', tipo_cambio: '', referencia: '', descripcion: '', importes: { 11: '1160', 12: '500.50' } }
 
 test('validarFormPago: arma el cuerpo y suma', () => {
-  const r = lib.validarFormPago(base, FACTURAS)
+  const r = lib.validarFormPago(base, FACTURAS, '2026-12-17')
   assert.equal(r.error, null)
-  assert.equal(r.total, 1660.5)
-  assert.deepEqual(r.cuerpo, { cliente_id: '9', fecha: '2026-12-15', forma_pago: '03', cuenta_id: '77', moneda: 'MXN', facturas: [{ invoice_id: '11', importe: 1160 }, { invoice_id: '12', importe: 500.5 }] })
-  const usd = lib.validarFormPago({ ...base, moneda: 'USD', tipo_cambio: ' 17.25 ', referencia: ' SPEI ' }, FACTURAS)
-  assert.equal(usd.cuerpo.tipo_cambio, '17.25'); assert.equal(usd.cuerpo.referencia, 'SPEI')
+  assert.equal(r.total, 1660.5); assert.equal(r.moneda, 'MXN')
+  assert.deepEqual(r.cuerpo, { customer_id: '9', fecha: '2026-12-15', modo_pago: 'Transferencia bancaria', cuenta_deposito_id: '77', facturas: [{ invoice_id: '11', importe: 1160 }, { invoice_id: '12', importe: 500.5 }] })
+  const usd = lib.validarFormPago({ ...base, importes: { 13: '100' }, tipo_cambio: ' 17.25 ', referencia: ' SPEI ', descripcion: ' nov ' }, FACTURAS, '2026-12-17')
+  assert.equal(usd.moneda, 'USD'); assert.equal(usd.cuerpo.tipo_cambio, '17.25'); assert.equal(usd.cuerpo.referencia, 'SPEI'); assert.equal(usd.cuerpo.descripcion, 'nov')
 })
 
 test('validarFormPago: rechazos', () => {
-  const err = cambio => lib.validarFormPago({ ...base, ...cambio }, FACTURAS).error
-  assert.match(err({ cliente_id: '' }), /cliente/)
+  const err = cambio => lib.validarFormPago({ ...base, ...cambio }, FACTURAS, '2026-12-17').error
+  assert.match(err({ customer_id: '' }), /cliente/)
   assert.match(err({ importes: {} }), /al menos una factura/)
   assert.match(err({ importes: { 12: '500.51' } }), /pasa del saldo/)
   assert.match(err({ importes: { 11: '0' } }), /0\.01/)
   assert.match(err({ importes: { 11: '1.234' } }), /2 decimales/)
   assert.match(err({ importes: { 99: '1' } }), /ya no está/)
-  assert.match(err({ fecha: '2999-01-01' }), /futura/)
-  assert.match(err({ forma_pago: '' }), /forma de pago/)
-  assert.match(err({ cuenta_id: '' }), /cuenta/)
-  assert.match(err({ moneda: 'USD' }), /tipo de cambio/)
+  assert.match(err({ importes: { 11: '1', 13: '1' } }), /misma moneda/)
+  assert.match(err({ fecha: '2026-12-18' }), /futura/)
+  assert.match(err({ modo_pago: '' }), /modo de pago/)
+  assert.match(err({ cuenta_deposito_id: '' }), /cuenta/)
+  assert.match(err({ importes: { 13: '1' } }), /tipo de cambio/)
   assert.match(err({ referencia: 'x'.repeat(101) }), /100/)
 })
 
-test('formasPago: sin 99, del servidor o la lista local', () => {
-  assert.ok(!lib.formasPago(null).some(f => f.v === '99'))
-  assert.deepEqual(lib.formasPago({ puede_registrar: true, formas_pago: [{ clave: '03', nombre: 'Transferencia' }, { clave: '99', nombre: 'Por definir' }] }), [{ v: '03', label: '03 · Transferencia' }])
+test('normalizar: opciones, vista previa y operación del servidor', () => {
+  const o = lib.normalizarOpciones({ activo: true, fecha_hoy: '2026-12-17', modo_omision: 'Transferencia bancaria', cuenta_omision: { account_id: '77' },
+    modos_pago: [{ modo: 'Transferencia bancaria', forma_sat: '03' }, 'Efectivo'], cuentas: [{ account_id: '77', account_name: 'BBVA', currency_code: 'MXN' }],
+    facturas: [{ invoice_id: '11', invoice_number: 'INV-1', saldo: 10, moneda: 'mxn', cfdi: { uuid: 'U' }, lleva_complemento: false, nota: 'PUE' }, { invoice_id: '12', saldo: 0 }] })
+  assert.deepEqual(o.modos, [{ modo: 'Transferencia bancaria', forma_sat: '03' }, { modo: 'Efectivo', forma_sat: null }])
+  assert.deepEqual(o.cuentas, [{ id: '77', nombre: 'BBVA', moneda: 'MXN' }])
+  assert.equal(o.cuenta_omision, '77'); assert.equal(o.facturas.length, 1); assert.equal(o.facturas[0].uuid, 'U'); assert.equal(o.facturas[0].lleva_complemento, false); assert.equal(o.facturas[0].moneda, 'MXN')
+  const p = lib.normalizarPreparado({ se_puede_registrar: true, bloqueantes: [], avisos: ['a'], pago_propuesto: { folio: 'PAG-1', monto: 10, moneda: 'MXN' }, complemento: { avisos: ['a', 'b'], documentos: [] } })
+  assert.equal(p.se_puede_registrar, true); assert.deepEqual(p.avisos, ['a', 'b']); assert.equal(p.pago.folio, 'PAG-1'); assert.ok(p.complemento)
+  assert.equal(lib.normalizarPreparado({ bloqueantes: ['x'] }).se_puede_registrar, false)
+  const op = lib.normalizarOperacion({ operacion_id: 41, folio: 'OP-41', estado: 'complemento_iniciado', pago: { payment_id: '55', payment_number: 'PAY-9' }, complemento: { cfdi_id: 501 }, reintentar: false })
+  assert.equal(op.operacion_id, '41'); assert.equal(op.payment_number, 'PAY-9'); assert.deepEqual(op.cfdi_ids, [501]); assert.equal(lib.pagoCreado(op), true)
 })
 
-test('esperarOperacion: sigue hasta terminar y tolera errores de red', async () => {
-  const estados = ['registrando_pago', null, 'pago_registrado', 'timbrando', 'completada']
+test('esperarOperacion: sigue hasta terminar o hasta que el complemento queda en marcha', async () => {
+  const estados = ['creando_pago', null, 'pago_creado', 'timbrando', 'completada']
   let i = 0
   const vistos = []
-  const leer = async () => { const e = estados[i++]; if (!e) throw new Error('red'); return { operacion_id: 'op', estado: e, payment_id: e === 'registrando_pago' ? null : '55' } }
+  const leer = async () => { const e = estados[i++]; if (!e) throw new Error('red'); return lib.normalizarOperacion({ operacion_id: 'op', estado: e }) }
   const r = await lib.esperarOperacion('1', 'op', { onTick: o => vistos.push(o.estado) }, leer, async () => {})
   assert.equal(r.estado, 'completada')
-  assert.deepEqual(vistos, ['registrando_pago', 'pago_registrado', 'timbrando', 'completada'])
-  const err = await lib.esperarOperacion('1', 'op', {}, async () => ({ operacion_id: 'op', estado: 'error_timbrado', payment_id: '55' }), async () => {})
-  assert.equal(err.estado, 'error_timbrado')
+  assert.deepEqual(vistos, ['creando_pago', 'pago_creado', 'timbrando', 'completada'])
+  const enMarcha = await lib.esperarOperacion('1', 'op', {}, async () => lib.normalizarOperacion({ operacion_id: 'op', estado: 'complemento_iniciado', complemento: { cfdi_id: 7 } }), async () => {})
+  assert.deepEqual(enMarcha.cfdi_ids, [7])
 })
