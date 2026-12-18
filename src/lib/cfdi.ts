@@ -63,10 +63,12 @@ export type FuenteTc = 'books' | 'banxico' | 'manual'
 export type ReceptorId = number | 'principal'
 // concepto_unico: la clave del concepto (p. ej. 'honorarios') = un solo concepto; '' = detallado; ausente = lo que sugiera el servidor.
 // fiscales: datos fiscales que el usuario cambia al timbrar; solo van los que cambió (ausente = los de Books / la razón social).
-export interface DatosFiscales { metodo_pago?: 'PUE' | 'PPD'; forma_pago?: string; uso_cfdi?: string; regimen_fiscal?: string }
-export const CAMPOS_FISCALES = ['metodo_pago', 'forma_pago', 'uso_cfdi', 'regimen_fiscal'] as const
+// tipo_receptor cambia el receptor: con nacional van rfc y cp; con extranjero, residencia_fiscal y num_reg_id_trib.
+export type TipoReceptor = 'nacional' | 'extranjero' | 'publico_general'
+export interface DatosFiscales { metodo_pago?: 'PUE' | 'PPD'; forma_pago?: string; uso_cfdi?: string; regimen_fiscal?: string; tipo_receptor?: TipoReceptor; rfc?: string; cp?: string; residencia_fiscal?: string; num_reg_id_trib?: string }
+export const CAMPOS_FISCALES = ['tipo_receptor', 'rfc', 'cp', 'residencia_fiscal', 'num_reg_id_trib', 'metodo_pago', 'forma_pago', 'uso_cfdi', 'regimen_fiscal'] as const
 // Lo que saldría en el CFDI y qué campos eligió el usuario (solo en las instancias que permiten cambiarlos).
-export type DatosFiscalesResp = { metodo_pago?: string; forma_pago?: string; uso_cfdi?: string; regimen_fiscal?: string; elegidos?: string[] }
+export type DatosFiscalesResp = { metodo_pago?: string; forma_pago?: string; uso_cfdi?: string; regimen_fiscal?: string; tipo_receptor?: string; rfc?: string; cp?: string; residencia_fiscal?: string | null; num_reg_id_trib?: string | null; elegidos?: string[] }
 export interface CatalogosFiscales {
   metodos_pago?: { clave: string; nombre?: string }[]; formas_pago?: { clave: string; solo_ppd?: boolean }[]
   usos_cfdi?: { clave: string; regimenes: string[] | null }[]; regimenes?: { clave: string; persona: 'moral' | 'fisica' | 'ambas' }[]; reglas?: string[]
