@@ -9,6 +9,15 @@ const api = read('../src/lib/api.ts').replace(/import\.meta\.env\.DEV/g, 'true')
 const lib = await import(toModule(read('../src/lib/cfdi.ts').replace("from './api'", `from '${toModule(api)}'`)))
 const xlsx = await import(toModule(read('../src/lib/xlsx.ts')))
 
+test('timbrar en pantallas: aptus siempre; híbrido solo con su interruptor', () => {
+  assert.equal(lib.timbraEnPantallas({ proveedor: 'aptus', activo: true }), true)
+  assert.equal(lib.timbraEnPantallas({ proveedor: 'hibrido', activo: true, hibrido: { activo: true } }), false)
+  assert.equal(lib.timbraEnPantallas({ proveedor: 'hibrido', activo: true, hibrido: { activo: true, timbrar_en_pantallas: false } }), false)
+  assert.equal(lib.timbraEnPantallas({ proveedor: 'hibrido', activo: true, hibrido: { activo: true, timbrar_en_pantallas: true } }), true)
+  assert.equal(lib.timbraEnPantallas({ proveedor: 'otro', activo: true, hibrido: { activo: true, timbrar_en_pantallas: true } }), false)
+  assert.equal(lib.timbraEnPantallas(null), false)
+})
+
 test('cancelación: motivo válido y UUID sustituto solo con 01', () => {
   assert.equal(lib.validarCancelacion('', ''), 'Elige el motivo de cancelación.')
   assert.equal(lib.validarCancelacion('02', ''), null)

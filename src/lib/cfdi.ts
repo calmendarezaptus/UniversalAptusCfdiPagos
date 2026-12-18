@@ -13,10 +13,12 @@ export interface Proveedor {
   trabajos_en_curso?: unknown[]
   adjuntos?: ResumenAdjuntos
   // Proveedor `hibrido`: API v2 de Aptus + la app de CFDI del despacho en Creator (sus CFDI se importan con origen `creator`).
-  hibrido?: { activo: boolean; creator?: { cuenta?: string; app?: string }; cancelar_ajenos?: string; revisar_antes_de_timbrar?: boolean; importados?: number }
+  hibrido?: { activo: boolean; creator?: { cuenta?: string; app?: string }; cancelar_ajenos?: string; revisar_antes_de_timbrar?: boolean; timbrar_en_pantallas?: boolean; importados?: number }
 }
-// Proveedores cuyos CFDI se muestran con el aviso de modo prueba (timbrar sigue solo con `aptus`).
+// Proveedores cuyos CFDI se muestran con el aviso de modo prueba.
 export const esProveedorAptus = (p?: Proveedor | null) => p?.proveedor === 'aptus' || p?.proveedor === 'hibrido'
+// Si estas pantallas timbran: `aptus` siempre; `hibrido` solo con su interruptor `timbrar_en_pantallas` (lo enciende el servidor).
+export const timbraEnPantallas = (p?: Proveedor | null) => p?.proveedor === 'aptus' || (p?.proveedor === 'hibrido' && p.hibrido?.timbrar_en_pantallas === true)
 // ── Archivos adjuntos en Books (ReportesSandbox ya no los guarda en disco) ──
 export type EstadoAdjunto = 'pendiente' | 'subido' | 'error' | 'eliminado'
 export interface Adjunto {

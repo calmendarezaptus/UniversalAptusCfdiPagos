@@ -17,7 +17,7 @@ import {
   borradorComplementoManual, borradorComplementoPath, clientesDe, clientesDePagos, getArchivo, COLS_CFDI, COLS_DOCS_COMPLEMENTO, COLS_PAGOS, describirFiltro, docsComplementos, ESTADO_LABEL, esperarTrabajo, etiquetaParte, facturasCfdi, filtrarCfdis, filtrarPagos,
   formatFecha, formatMoney, getCfdis, getPagos, idsDeTrabajo, monedasDe, getProveedor, prepararComplemento, prepararComplementoManual, serieFolio,
   timbrarComplemento, timbrarComplementoManual,
-  type Cfdi, type DocumentoManual, type Estado, type FiltroCfdi, type OpcionesMoneda, type Pago, type Preparado, type Proveedor,
+  type Cfdi, type DocumentoManual, type Estado, type FiltroCfdi, type OpcionesMoneda, type Pago, type Preparado, type Proveedor, timbraEnPantallas
 } from '@/lib/cfdi'
 
 type Modal = { isOpen: boolean; type: StatusModalType; title: string; message: string }
@@ -30,7 +30,7 @@ function App() {
   const [modal, setModal] = useState<Modal>({ isOpen: !org, type: 'error', title: 'Error de Inicialización', message: 'No se detectó la organización relacionada. Es necesario incluir el parámetro "organization_id" en la URL.' })
   const [prov, setProv] = useState<{ p: Proveedor | null; error: string }>({ p: null, error: '' })
   useEffect(() => { if (org) getProveedor(org).then(p => setProv({ p, error: '' })).catch(e => setProv({ p: null, error: e instanceof Error ? e.message : 'No se pudo consultar el proveedor.' })) }, [org])
-  const puedeTimbrar = prov.p?.proveedor === 'aptus' && prov.p.activo && prov.p.api?.configurada !== false
+  const puedeTimbrar = timbraEnPantallas(prov.p) && !!prov.p?.activo && prov.p?.api?.configurada !== false
 
   const [data, setData] = useState<{ pagos: Pago[]; ppd: number; hechos: Cfdi[] } | null>(null)
   const [loading, setLoading] = useState(false)
