@@ -65,6 +65,12 @@ export type ReceptorId = number | 'principal'
 // fiscales: datos fiscales que el usuario cambia al timbrar; solo van los que cambió (ausente = los de Books / la razón social).
 export interface DatosFiscales { metodo_pago?: 'PUE' | 'PPD'; forma_pago?: string; uso_cfdi?: string; regimen_fiscal?: string }
 export const CAMPOS_FISCALES = ['metodo_pago', 'forma_pago', 'uso_cfdi', 'regimen_fiscal'] as const
+// Lo que saldría en el CFDI y qué campos eligió el usuario (solo en las instancias que permiten cambiarlos).
+export type DatosFiscalesResp = { metodo_pago?: string; forma_pago?: string; uso_cfdi?: string; regimen_fiscal?: string; elegidos?: string[] }
+export interface CatalogosFiscales {
+  metodos_pago?: { clave: string; nombre?: string }[]; formas_pago?: { clave: string; solo_ppd?: boolean }[]
+  usos_cfdi?: { clave: string; regimenes: string[] | null }[]; regimenes?: { clave: string; persona: 'moral' | 'fisica' | 'ambas' }[]; reglas?: string[]
+}
 export interface OpcionesMoneda { moneda?: MonedaCfdi; tc_fuente?: FuenteTc; tipo_cambio?: string; receptor_id?: ReceptorId; concepto_unico?: string; fiscales?: DatosFiscales }
 // Monedas a las que se puede timbrar una factura: la suya, de MXN a USD/EUR y de USD/EUR a MXN (USD↔EUR no).
 export function monedasDestino(monedaFactura?: string | null): { v: MonedaCfdi; label: string }[] {
@@ -110,12 +116,14 @@ export interface ParteDivision {
   totales?: { cfdi?: Record<string, number>; books?: Record<string, number> }; puede_timbrar: boolean; bloqueantes: string[]; avisos: string[]
 }
 export interface Division {
+  datos_fiscales?: DatosFiscalesResp | null
   invoice_id: string; invoice_number: string; status_books?: string; cliente?: { id: string; nombre: string }; modo: 'por_conceptos' | 'por_importe'; agrupar?: 'concepto' | null
   moneda_factura: string; moneda_cfdi: string; conversion?: string | null; tipo_cambio?: number | null; tipo_cambio_info?: TipoCambioInfo | null; requiere_confirmar_tipo_cambio?: boolean
   total_factura: number; timbrado: number; saldo_por_timbrar: number; saldo_timbrable: number; total_partes: number; saldo_despues: number
   lineas: LineaFactura[]; partes: ParteDivision[]; cfdi_existentes?: Cfdi[]; puede_timbrar: boolean; bloqueantes: string[]; avisos: string[]
 }
 export interface Agrupado {
+  datos_fiscales?: DatosFiscalesResp | null
   modo: 'agrupada'; consolidar: boolean; folio: string; cliente?: { id: string; nombre: string }; receptor_id: ReceptorId | null; receptor_fuente?: string; receptor?: Receptor
   moneda_cfdi: string; tipo_cambio?: number | null; metodo_pago?: string; forma_pago?: string
   facturas: { invoice_id: string; invoice_number: string; status_books?: string; moneda: string; total_factura: number; timbrado: number; saldo_por_timbrar: number
@@ -154,6 +162,7 @@ export interface Cancelable {
 }
 
 export interface Preparado {
+  datos_fiscales?: DatosFiscalesResp | null
   invoice_id?: string; invoice_number?: string; payment_id?: string; status_books?: string; fecha_books?: string; cliente_nombre?: string; prebill_id?: number | null
   momento?: string; metodo_pago?: string; forma_pago?: string; moneda: string; tipo_cambio?: number | null; receptor?: Receptor
   conceptos?: ConceptoPrep[]; impuestos?: { tasa: number; base: number; importe: number }[]
@@ -258,6 +267,7 @@ const esTrabajo = (d: unknown) => isObj(d) && (Number.isInteger(d.cfdi_id) || en
   || (Array.isArray(d.complementos) && enteros(d.complementos.map(c => isObj(c) ? c.cfdi_id : null))))
 
 export const getProveedor = (org: string) => read<Proveedor>(org, 'cfdi/proveedor', isObj)
+export const getCatalogosFiscales = (org: string) => read<CatalogosFiscales>(org, 'cfdi/catalogos-fiscales', isObj)
 export const getPendientes = (org: string, todas: boolean) => read<Pendientes>(org, `cfdi/pendientes${todas ? '?todas=1' : ''}`, d => isObj(d) && Array.isArray(d.facturas))
 // Solo lo elegido; el tipo de cambio solo con la fuente manual.
 export function opcionesQuery(o: OpcionesMoneda = {}, { conMoneda = true } = {}): string {
