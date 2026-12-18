@@ -10,6 +10,7 @@ import { StatusModal, type StatusModalType } from '@/components/StatusModal'
 import { AvisoProveedor, BarraFiltros, Encabezado, EstadoBadge, Mensajes, MonedaTc, NavCfdi, urlEmitido } from '@/components/Comun'
 import { ResultadoCfdis } from '@/components/Fase3'
 import { BotonesVistaPrevia } from '@/components/VistaPrevia'
+import { RegistrarPago } from '@/components/RegistrarPago'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { gradientBtnCls, inputCls, useTheme } from '@/lib/ui'
@@ -24,6 +25,9 @@ type Modal = { isOpen: boolean; type: StatusModalType; title: string; message: s
 const th = 'py-1.5 pr-3 font-medium text-[11px] text-slate-500 text-left'
 const num = 'tabular-nums text-right whitespace-nowrap'
 
+type Pestana = 'books' | 'registrar'
+const PESTANAS: [Pestana, string][] = [['books', 'Complemento de un pago de Books'], ['registrar', 'Registrar pago y timbrar complemento']]
+
 function App() {
   const [theme, setTheme] = useTheme()
   const [org] = useState(() => new URLSearchParams(window.location.search).get('organization_id'))
@@ -31,6 +35,12 @@ function App() {
   const [prov, setProv] = useState<{ p: Proveedor | null; error: string }>({ p: null, error: '' })
   useEffect(() => { if (org) getProveedor(org).then(p => setProv({ p, error: '' })).catch(e => setProv({ p: null, error: e instanceof Error ? e.message : 'No se pudo consultar el proveedor.' })) }, [org])
   const puedeTimbrar = timbraEnPantallas(prov.p) && !!prov.p?.activo && prov.p?.api?.configurada !== false
+  // Por qué no se puede timbrar (ni registrar un pago con su complemento) desde aquí, o null.
+  const motivoSinTimbrar = puedeTimbrar ? null : !prov.p ? (prov.error || 'Consultando el proveedor de CFDI…')
+    : prov.p.proveedor === 'hibrido' && !timbraEnPantallas(prov.p) ? 'Con el proveedor híbrido el timbrado desde esta pantalla aún no está habilitado.'
+    : !timbraEnPantallas(prov.p) ? 'Este despacho no timbra con Aptus.' : !prov.p.activo ? 'El CFDI con Aptus está desactivado en este despacho.' : 'Falta configurar la conexión con el servicio de timbrado.'
+  // Dos formas de llegar al complemento: desde un pago que ya está en Books, o registrando el pago aquí (Books + complemento en un paso).
+  const [pestana, setPestana] = useState<Pestana>(() => new URLSearchParams(window.location.search).get('pestana') === 'registrar' ? 'registrar' : 'books')
 
   const [data, setData] = useState<{ pagos: Pago[]; ppd: number; hechos: Cfdi[] } | null>(null)
   const [loading, setLoading] = useState(false)
@@ -131,14 +141,31 @@ function App() {
       <Card className="w-full bg-gradient-to-b from-[#F3F9FD] to-white border border-slate-200 rounded-[20px] overflow-hidden p-3 sm:p-5 lg:p-8 print:p-0 print:border-0 print:shadow-none print:rounded-none print:bg-none print:bg-white relative animate__animated animate__fadeIn animate__faster">
         <div className="absolute top-0 left-0 right-0 h-15 bg-gradient-to-b from-theme-light to-transparent pointer-events-none z-0 print:hidden"></div>
         <Encabezado icon={HandCoins} titulo="Complementos de pago" subtitulo="Pagos de Books a facturas PPD que necesitan su complemento de pago" theme={theme} setTheme={setTheme}
-          acciones={<Button variant="outline" onClick={() => void load()} disabled={loading} className="flex-1 lg:flex-none h-11 px-4 rounded-lg border-slate-200 text-slate-700 gap-2"><RefreshCw className={cn('w-4 h-4', loading && 'animate-spin')} />Actualizar</Button>} />
+          acciones={<><Button variant="outline" onClick={() => void load()} disabled={loading} className="flex-1 lg:flex-none h-11 px-4 rounded-lg border-slate-200 text-slate-700 gap-2"><RefreshCw className={cn('w-4 h-4', loading && 'animate-spin')} />Actualizar</Button></>} />
         <NavCfdi actual="pagos" />
         <AvisoProveedor p={prov.p} error={prov.error} />
         {prov.p?.proveedor === 'aptus' && prov.p.momento === 'al_pagar' && (
           <p className="relative z-10 mb-4 text-xs rounded-lg border border-slate-200 bg-slate-50 p-2 text-slate-600">El despacho timbra al cobrar (PUE): solo las facturas que se timbraron como PPD llevan complemento.</p>
         )}
 
-        <div className="relative z-10 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] gap-4 items-start print:block" inert={timbrando}>
+        <div className="relative z-10 mb-4 print:hidden">
+          <div role="tablist" aria-label="Cómo generar el complemento" className="flex flex-wrap gap-1 bg-slate-50 p-1 rounded-lg border border-slate-200 w-max max-w-full">
+            {PESTANAS.map(([k, l]) => (
+              <button key={k} type="button" role="tab" aria-selected={pestana === k} disabled={timbrando}
+                className={cn('px-3 h-9 text-sm font-semibold rounded-md border whitespace-nowrap disabled:opacity-40', pestana === k ? 'bg-white text-theme-text shadow-sm border-slate-200' : 'text-slate-500 border-transparent hover:bg-theme-light')}
+                onClick={() => setPestana(k)}>{l}</button>
+            ))}
+          </div>
+          <p className="mt-1.5 text-xs text-slate-500">{pestana === 'books' ? 'El pago ya está registrado en Books: elige el pago y timbra solo su complemento.' : 'El pago todavía no está en Books: captúralo aquí y se registra en Books y se timbra su complemento en un solo paso.'}</p>
+        </div>
+
+        {pestana === 'registrar' && org && (
+          <section role="tabpanel" aria-label="Registrar pago y timbrar complemento" className="relative z-10 border border-slate-200 rounded-xl bg-white p-3 sm:p-4 min-w-0 print:hidden">
+            <RegistrarPago org={org} motivoSinTimbrar={motivoSinTimbrar} onCambio={() => void load()} />
+          </section>
+        )}
+
+        <div role="tabpanel" aria-label="Complemento de un pago de Books" hidden={pestana !== 'books'} className="relative z-10 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] gap-4 items-start print:block" inert={timbrando}>
           <div className="space-y-4 min-w-0">
             <section className={cn('border border-slate-200 rounded-xl bg-white p-3 sm:p-4', soloImprimir === 'hechos' && 'print:hidden')}>
               <EncabezadoImpresion titulo="Pagos por complementar" lineas={[filtroP || 'Sin filtros', `${pagosF.length} pago(s)`]} />
