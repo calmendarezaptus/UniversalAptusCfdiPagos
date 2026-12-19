@@ -22,11 +22,12 @@ const vacio = (o?: OpcionesPago | null): FormPago => ({
 const mensaje = (e: unknown, def: string) => e instanceof Error ? e.message : def
 
 // Captura un pago, lo registra en Books y timbra su complemento en un solo paso (ReportesSandbox hace ambas cosas).
-export function RegistrarPago({ org, motivoSinTimbrar, onCerrar, onCambio }: {
+export function RegistrarPago({ org, motivoSinTimbrar, produccion = false, onCerrar, onCambio }: {
   org: string
   motivoSinTimbrar: string | null // por qué esta instancia no puede timbrar desde aquí (proveedor), o null
   onCerrar?: () => void // sin él (en su propia pestaña) no hay botón de cerrar
   onCambio: () => void // se creó o cambió un pago: recargar las listas
+  produccion?: boolean // proveedor.modo === 'produccion': el complemento es real ante el SAT
 }) {
   const [ops, setOps] = useState<{ o: OpcionesPago | null; clientes: ClientePago[]; loading: boolean; error: string }>({ o: null, clientes: [], loading: true, error: '' })
   const [facs, setFacs] = useState<{ l: FacturaSaldo[]; loading: boolean; error: string }>({ l: [], loading: false, error: '' })
@@ -122,7 +123,7 @@ export function RegistrarPago({ org, motivoSinTimbrar, onCerrar, onCambio }: {
     if (!val.cuerpo || !d) return
     const facturas = val.cuerpo.facturas.map(x => `${facs.l.find(y => y.invoice_id === x.invoice_id)?.invoice_number ?? x.invoice_id} ${formatMoney(x.importe, val.moneda)}`).join(', ')
     if (!reintento && !window.confirm(`¿Registrar en Books el pago de ${cliente?.nombre ?? 'este cliente'} por ${formatMoney(val.total, val.moneda)} y timbrar su complemento?\n\nFacturas: ${facturas}\n\n`
-      + 'El pago queda en Books y marca las facturas como pagadas. El complemento se timbra en modo prueba.')) return
+      + 'El pago queda en Books y marca las facturas como pagadas. ' + (produccion ? 'El complemento se timbra en PRODUCCIÓN: es real ante el SAT.' : 'El complemento se timbra en modo prueba.'))) return
     const cuerpo = { ...val.cuerpo, ...(confirmarTc ? { confirmar_tipo_cambio: true } : {}) }
     void ejecutar(async () => seguir(await registrarPago(org, cuerpo, prev.idem)))
   }
@@ -151,7 +152,7 @@ export function RegistrarPago({ org, motivoSinTimbrar, onCerrar, onCambio }: {
         <div><h2 className="text-lg font-bold">Registrar pago y timbrar complemento</h2><p className="text-xs text-slate-500">Se crea el pago en Books y se timbra su complemento en un solo paso.</p></div>
         {onCerrar && <button type="button" onClick={onCerrar} disabled={trabajando} aria-label="Cerrar" className="p-1 rounded hover:bg-slate-100 text-slate-500"><X className="w-4 h-4" /></button>}
       </div>
-      <p className="text-xs rounded-lg border border-amber-200 bg-amber-50 p-2 text-amber-800">El pago es real en Books: marca las facturas como pagadas. El complemento se timbra en modo prueba.</p>
+      <p className="text-xs rounded-lg border border-amber-200 bg-amber-50 p-2 text-amber-800">El pago es real en Books: marca las facturas como pagadas. {produccion ? <> El complemento se timbra en <b>PRODUCCIÓN</b>: es real ante el SAT.</> : ' El complemento se timbra en modo prueba.'}</p>
       {motivoBoton && <p data-motivo-sin-registrar className="text-xs rounded-lg border border-slate-200 bg-slate-50 p-2 text-slate-600">{motivoBoton}</p>}
       {ops.loading ? <p role="status" className="text-sm text-slate-600 flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" />Cargando clientes, modos de pago y cuentas…</p>
         : ops.error ? <p role="alert" className="text-sm text-red-700">{ops.error}</p>

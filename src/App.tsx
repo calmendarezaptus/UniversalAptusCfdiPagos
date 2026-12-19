@@ -14,7 +14,7 @@ import { RegistrarPago } from '@/components/RegistrarPago'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { gradientBtnCls, inputCls, useTheme } from '@/lib/ui'
-import {
+import { avisoAmbiente, esProduccion,
   borradorComplementoManual, borradorComplementoPath, clientesDe, clientesDePagos, getArchivo, COLS_CFDI, COLS_DOCS_COMPLEMENTO, COLS_PAGOS, describirFiltro, docsComplementos, ESTADO_LABEL, esperarTrabajo, etiquetaParte, facturasCfdi, filtrarCfdis, filtrarPagos,
   formatFecha, formatMoney, getCfdis, getPagos, idsDeTrabajo, monedasDe, getProveedor, prepararComplemento, prepararComplementoManual, serieFolio,
   timbrarComplemento, timbrarComplementoManual,
@@ -114,7 +114,7 @@ function App() {
     if (d.requiere_confirmar_tipo_cambio && !confirmarTc) return
     const varios = (d.complementos?.length ?? 0) > 1
     const detalle = varios ? d.complementos!.map(x => `  ${x.folio ?? ''}: ${formatMoney(x.monto, d.moneda)} a ${x.receptor?.nombre ?? '—'} (${x.receptor?.rfc ?? 'sin RFC'})`).join('\n') : `Facturas: ${(d.documentos ?? []).map(x => x.invoice_number).join(', ')}`
-    if (!window.confirm(`¿Timbrar ${varios ? `${d.complementos!.length} complementos` : 'el complemento'} del pago ${pago?.payment_number ?? ''} por ${formatMoney(d.monto_total ?? d.monto ?? pago?.monto, d.moneda)}?\n\n${detalle}\n\nModo prueba: no existe ante el SAT.`)) return
+    if (!window.confirm(`¿Timbrar ${varios ? `${d.complementos!.length} complementos` : 'el complemento'} del pago ${pago?.payment_number ?? ''} por ${formatMoney(d.monto_total ?? d.monto ?? pago?.monto, d.moneda)}?\n\n${detalle}\n\n${avisoAmbiente(esProduccion(prov.p))}`)) return
     busy.current = true; setTimbrando(true)
     try {
       const docs = documentosManual()
@@ -161,7 +161,7 @@ function App() {
 
         {pestana === 'registrar' && org && (
           <section role="tabpanel" aria-label="Registrar pago y timbrar complemento" className="relative z-10 border border-slate-200 rounded-xl bg-white p-3 sm:p-4 min-w-0 print:hidden">
-            <RegistrarPago org={org} motivoSinTimbrar={motivoSinTimbrar} onCambio={() => void load()} />
+            <RegistrarPago org={org} motivoSinTimbrar={motivoSinTimbrar} produccion={esProduccion(prov.p)} onCambio={() => void load()} />
           </section>
         )}
 

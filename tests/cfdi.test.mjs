@@ -9,6 +9,17 @@ const api = read('../src/lib/api.ts').replace(/import\.meta\.env\.DEV/g, 'true')
 const lib = await import(toModule(read('../src/lib/cfdi.ts').replace("from './api'", `from '${toModule(api)}'`)))
 const xlsx = await import(toModule(read('../src/lib/xlsx.ts')))
 
+test('ambiente: producción solo si el servidor dice modo produccion', () => {
+  assert.equal(lib.esProduccion({ modo: 'produccion' }), true)
+  assert.equal(lib.esProduccion({ modo: 'prueba' }), false)
+  assert.equal(lib.esProduccion({}), false)
+  assert.equal(lib.esProduccion(null), false)
+  assert.match(lib.avisoAmbiente(true), /^PRODUCCIÓN: es un CFDI real ante el SAT y consume timbre\./)
+  assert.match(lib.avisoAmbiente(true, true), /son CFDI reales ante el SAT y consumen timbres/)
+  assert.equal(lib.avisoAmbiente(false), 'Modo prueba: no existe ante el SAT.')
+  assert.equal(lib.avisoAmbiente(false, true), 'Modo prueba: no existen ante el SAT.')
+})
+
 test('momento de timbrado y quitar CFDI de prueba', () => {
   assert.equal(lib.MOMENTO_LABEL.al_enviar, 'al enviar la factura')
   assert.equal(lib.MOMENTO_LABEL.al_pagar, 'al cobrar (PUE)')

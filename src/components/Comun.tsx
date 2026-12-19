@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { AlertTriangle, CloudUpload, Download, ExternalLink, FilterX, FlaskConical, Paperclip, RefreshCw, Search, Trash2, X } from 'lucide-react'
+import { AlertTriangle, CloudUpload, Download, ExternalLink, FilterX, FlaskConical, Paperclip, RefreshCw, Search, ShieldCheck, Trash2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ThemeMenu } from '@/components/ThemeMenu'
@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils'
 import { inputCls, labelCls } from '@/lib/ui'
 import { MENU_URL, screenUrl, EMITIDOS_URL, PAGOS_URL, PENDIENTES_URL } from '@/lib/api'
 import {
-  abrirEnVentana, adjuntarCfdi, esProveedorAptus, ADJUNTO_LABEL, archivoPath, cuentaAdjuntos, destinoAdjunto, ESTADO_ADJUNTO_LABEL, quitarAdjuntos, descargarBlob, ESTADO_CLS, ESTADO_LABEL, formatFecha, formatFechaHora, formatMoney, FUENTE_TC_LABEL, MOMENTO_LABEL, getArchivo, getRazones, monedasDestino, nombreArchivo,
+  abrirEnVentana, adjuntarCfdi, esProveedorAptus, ADJUNTO_LABEL, archivoPath, cuentaAdjuntos, destinoAdjunto, ESTADO_ADJUNTO_LABEL, quitarAdjuntos, descargarBlob, ESTADO_CLS, ESTADO_LABEL, formatFecha, formatFechaHora, formatMoney, FUENTE_TC_LABEL, MOMENTO_LABEL, esProduccion, getArchivo, getRazones, monedasDestino, nombreArchivo,
   razonKey, RESULTADO_LABEL, usaTipoCambio, validarTcManual,
   type ArchivoCfdi, type Cancelacion, type FiltroCfdi, type Cfdi, type Estado, type FuenteTc, type OpcionesMoneda, type Proveedor, type RazonesCliente, type ReceptorId, type TipoCambioInfo,
 } from '@/lib/cfdi'
@@ -62,8 +62,8 @@ export function NavCfdi({ actual }: { actual: 'pendientes' | 'emitidos' | 'pagos
   )
 }
 
-// Aviso de modo prueba / proveedor. Con otro proveedor (Creator, interno) la pantalla solo consulta.
-// Con `hibrido` se muestra el modo prueba y que los CFDI de la app de Creator solo se consultan.
+// Aviso del ambiente (prueba o producción, según proveedor.modo) / proveedor. Con otro proveedor (Creator, interno) la pantalla solo consulta.
+// Con `hibrido` se dice además que los CFDI de la app de Creator solo se consultan.
 export function AvisoProveedor({ p, error }: { p: Proveedor | null; error: string }) {
   if (error) return <p role="alert" className="relative z-10 mb-4 text-xs rounded-lg border border-red-200 bg-red-50 p-2 text-red-700">{error}</p>
   if (!p) return null
@@ -75,11 +75,14 @@ export function AvisoProveedor({ p, error }: { p: Proveedor | null; error: strin
       </p>
     )
   }
+  const prod = esProduccion(p)
   return (
-    <p className="relative z-10 mb-4 text-xs rounded-lg border border-amber-200 bg-amber-50 p-2 text-amber-900 flex flex-wrap items-center gap-1.5">
-      <FlaskConical className="w-3.5 h-3.5 shrink-0" />
-      <b>Modo prueba</b>: los CFDI se timbran con el emisor <b>{p.emisor}</b> en el ambiente de pruebas y <b>no existen ante el SAT</b>.
-      {p.proveedor === 'hibrido' && <span> Híbrido: también se muestran los CFDI de la app de Creator{p.hibrido?.creator?.app ? <> (<b>{p.hibrido.creator.app}</b>)</> : null}; esos se timbraron fuera de Aptus (el modo prueba no aplica a ellos) y solo se consultan: no se cancelan ni se adjuntan desde aquí.{p.hibrido?.timbrar_en_pantallas ? null : <> Por ahora, con el proveedor híbrido estas pantallas no timbran.</>}</span>}
+    <p data-ambiente={prod ? 'produccion' : 'prueba'} className={cn('relative z-10 mb-4 text-xs rounded-lg border p-2 flex flex-wrap items-center gap-1.5', prod ? 'border-emerald-300 bg-emerald-50 text-emerald-950' : 'border-amber-200 bg-amber-50 text-amber-900')}>
+      {prod ? <ShieldCheck className="w-3.5 h-3.5 shrink-0" /> : <FlaskConical className="w-3.5 h-3.5 shrink-0" />}
+      {prod
+        ? <><b>Producción</b>: los CFDI se timbran con el emisor <b>{p.emisor}</b> y <b>son reales ante el SAT</b> (consumen timbres; para deshacer uno hay que cancelarlo).</>
+        : <><b>Modo prueba</b>: los CFDI se timbran con el emisor <b>{p.emisor}</b> en el ambiente de pruebas y <b>no existen ante el SAT</b>.</>}
+      {p.proveedor === 'hibrido' && <span> Híbrido: también se muestran los CFDI de la app de Creator{p.hibrido?.creator?.app ? <> (<b>{p.hibrido.creator.app}</b>)</> : null}; esos se timbraron fuera de Aptus{prod ? '' : ' (el modo prueba no aplica a ellos)'} y solo se consultan: no se cancelan ni se adjuntan desde aquí.{p.hibrido?.timbrar_en_pantallas ? null : <> Por ahora, con el proveedor híbrido estas pantallas no timbran.</>}</span>}
       {p.momento && <span> Se timbra {MOMENTO_LABEL[p.momento] ?? p.momento}.</span>}
       {p.api && !p.api.configurada && <span className="text-red-700"> Falta configurar la conexión con la API ({(p.api.faltan || []).join(', ')}).</span>}
       {p.adjuntos && !p.adjuntos.adjuntar_en_books && <span className="text-red-700"> Los archivos no se están adjuntando en Books: quedan en cola hasta activarlo en la configuración del CFDI.</span>}

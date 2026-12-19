@@ -1,7 +1,7 @@
 import { API_BASE } from './api'
 import type { Columna } from './xlsx'
 
-// CFDI con el proveedor `aptus` de ReportesSandbox vía aptus_cfdi_services (hoy solo modo prueba).
+// CFDI con el proveedor `aptus` de ReportesSandbox vía aptus_cfdi_services (modo prueba o producción, según proveedor.modo).
 // Esta librería es la misma en las tres pantallas del proyecto (Por timbrar, CFDI emitidos y
 // Complementos de pago).
 export interface Option { ID: string; display: string; secondary?: string; fotoUrl?: string }
@@ -15,9 +15,15 @@ export interface Proveedor {
   // Proveedor `hibrido`: API v2 de Aptus + la app de CFDI del despacho en Creator (sus CFDI se importan con origen `creator`).
   hibrido?: { activo: boolean; creator?: { cuenta?: string; app?: string }; cancelar_ajenos?: string; revisar_antes_de_timbrar?: boolean; timbrar_en_pantallas?: boolean; importados?: number }
 }
-// Proveedores cuyos CFDI se muestran con el aviso de modo prueba.
+// Proveedores cuyos CFDI timbra Aptus (con el aviso de modo prueba o de producción).
 export const esProveedorAptus = (p?: Proveedor | null) => p?.proveedor === 'aptus' || p?.proveedor === 'hibrido'
 // Si estas pantallas timbran: `aptus` siempre; `hibrido` solo con su interruptor `timbrar_en_pantallas` (lo enciende el servidor).
+// El servidor dice el ambiente en proveedor.modo ('prueba' | 'produccion'). Sin modo se trata como prueba (como antes).
+export const esProduccion = (p?: Pick<Proveedor, 'modo'> | null) => p?.modo === 'produccion'
+// Última línea de las confirmaciones de timbrar.
+export const avisoAmbiente = (produccion: boolean, varios = false) => produccion
+  ? `PRODUCCIÓN: ${varios ? 'son CFDI reales' : 'es un CFDI real'} ante el SAT y consume${varios ? 'n' : ''} timbre${varios ? 's' : ''}. Para deshacerlo hay que cancelarlo.`
+  : `Modo prueba: no exist${varios ? 'en' : 'e'} ante el SAT.`
 export const timbraEnPantallas = (p?: Proveedor | null) => p?.proveedor === 'aptus' || (p?.proveedor === 'hibrido' && p.hibrido?.timbrar_en_pantallas === true)
 // ── Archivos adjuntos en Books (ReportesSandbox ya no los guarda en disco) ──
 export type EstadoAdjunto = 'pendiente' | 'subido' | 'error' | 'eliminado'
