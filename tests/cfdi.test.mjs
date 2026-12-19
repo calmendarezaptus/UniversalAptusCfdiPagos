@@ -9,6 +9,19 @@ const api = read('../src/lib/api.ts').replace(/import\.meta\.env\.DEV/g, 'true')
 const lib = await import(toModule(read('../src/lib/cfdi.ts').replace("from './api'", `from '${toModule(api)}'`)))
 const xlsx = await import(toModule(read('../src/lib/xlsx.ts')))
 
+test('momento de timbrado y quitar CFDI de prueba', () => {
+  assert.equal(lib.MOMENTO_LABEL.al_enviar, 'al enviar la factura')
+  assert.equal(lib.MOMENTO_LABEL.al_pagar, 'al cobrar (PUE)')
+  assert.equal(lib.RESULTADO_LABEL.quitado_prueba, 'Quitado (prueba, sin cancelación)')
+  const c = { prueba: true, estado: 'vigente', origen: 'aptus', uuid: 'A' }
+  assert.equal(lib.sePuedeOfrecerQuitar(c), true)
+  assert.equal(lib.sePuedeOfrecerQuitar({ ...c, prueba: false }), false)
+  assert.equal(lib.sePuedeOfrecerQuitar({ ...c, origen: 'creator' }), false)
+  assert.equal(lib.sePuedeOfrecerQuitar({ ...c, estado: 'cancelado' }), false)
+  assert.equal(lib.sePuedeOfrecerQuitar({ ...c, uuid: null }), false)
+  assert.equal(lib.sePuedeOfrecerQuitar(null), false)
+})
+
 test('timbrar en pantallas: aptus siempre; híbrido solo con su interruptor', () => {
   assert.equal(lib.timbraEnPantallas({ proveedor: 'aptus', activo: true }), true)
   assert.equal(lib.timbraEnPantallas({ proveedor: 'hibrido', activo: true, hibrido: { activo: true } }), false)

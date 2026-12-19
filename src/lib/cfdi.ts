@@ -8,7 +8,7 @@ export interface Option { ID: string; display: string; secondary?: string; fotoU
 
 export type Estado = 'timbrando' | 'vigente' | 'cancelacion_en_proceso' | 'cancelado' | 'error'
 export interface Proveedor {
-  proveedor: string; proveedor_nombre?: string; activo: boolean; modo?: string; emisor?: string; momento?: 'al_pagar' | 'al_facturar'
+  proveedor: string; proveedor_nombre?: string; activo: boolean; modo?: string; emisor?: string; momento?: 'al_pagar' | 'al_facturar' | 'al_enviar'
   api?: { configurada: boolean; faltan?: string[]; error?: string | null; host?: string }
   trabajos_en_curso?: unknown[]
   adjuntos?: ResumenAdjuntos
@@ -152,11 +152,18 @@ export interface TipoCambioInfo {
   banxico_error?: string | null; desviacion_vs_fix_pct?: number | null; requiere_confirmacion?: boolean
 }
 export interface Cancelacion {
-  resultado: 'en_proceso' | 'sin_aceptacion' | 'aceptada' | 'plazo_vencido' | 'rechazada' | null; texto?: string; estado_sat?: string; mensaje_sat?: string
+  resultado: 'en_proceso' | 'sin_aceptacion' | 'aceptada' | 'plazo_vencido' | 'rechazada' | 'quitado_prueba' | null; texto?: string; estado_sat?: string; mensaje_sat?: string
   motivo?: string; motivo_descripcion?: string; sustituto?: string | null; fecha_solicitud?: string | null; fecha_resultado?: string | null
   puede_volver_a_solicitar?: boolean; fuente_estatus?: string
   seguimiento?: { activo: boolean; proxima_consulta?: string | null; consultas?: number; ultima_consulta?: string | null; terminado?: { fin: string; motivo: string } | null; api?: { activo: boolean; motivo?: string } } | null
   anteriores?: Cancelacion[]
+}
+// Quitar un CFDI de PRUEBA que el SAT no tiene (sin cancelación). GET revisa con el SAT; POST lo quita.
+export interface RevisionQuitarPrueba {
+  cfdi?: Partial<Cfdi> | null
+  consulta_sat?: { rfc_emisor?: string; rfc_receptor?: string; total?: string | number; uuid?: string } | null
+  sat?: { codigo?: string | null; estado?: string | null; es_cancelable?: string | null; estatus_cancelacion?: string | null; no_encontrado?: boolean } | null
+  bloqueantes: string[]; avisos: string[]; se_puede_quitar: boolean
 }
 export interface Cancelable {
   cfdi_id: number; puede: boolean; bloqueantes: string[]; avisos: string[]
@@ -410,6 +417,13 @@ export const getAdjuntosPendientes = (org: string) =>
 export const adjuntarCfdi = (org: string, id: number) => write<ResultadoAdjuntar>(org, `cfdi/${id}/adjuntar`, { confirmar: true }, isObj)
 export const quitarAdjuntos = (org: string, id: number) => write<ResultadoAdjuntar>(org, `cfdi/${id}/adjuntos`, { confirmar: true }, isObj, 'DELETE')
 
+export const getQuitarPrueba = (org: string, id: number) =>
+  read<RevisionQuitarPrueba>(org, `cfdi/${id}/quitar-prueba`, d => isObj(d) && typeof d.se_puede_quitar === 'boolean' && Array.isArray(d.bloqueantes))
+export const quitarPrueba = (org: string, id: number) =>
+  write<Record<string, unknown>>(org, `cfdi/${id}/quitar-prueba`, { confirmar: true }, isObj)
+// Se ofrece solo en CFDI de prueba vigentes timbrados por Aptus (no los de Creator); el servidor revalida.
+export const sePuedeOfrecerQuitar = (c?: Pick<Cfdi, 'prueba' | 'estado' | 'origen' | 'uuid'> | null) => !!c && c.prueba === true && c.estado === 'vigente' && c.origen === 'aptus' && !!c.uuid
+
 export const cancelarCfdi = (org: string, id: number, motivo: string, sustituto?: string) =>
   write<{ registro?: Cfdi; api?: Record<string, unknown>; en_proceso?: boolean; mensaje?: string }>(org, `cfdi/${id}/cancelar`, { motivo, ...(motivo === '01' ? { sustituto } : {}), confirmar: true }, isObj)
 
@@ -532,7 +546,11 @@ export const coincide = (texto: string, ...campos: (string | number | null | und
 
 export const RESULTADO_LABEL: Record<string, string> = {
   en_proceso: 'Cancelación en proceso', sin_aceptacion: 'Cancelado sin aceptación', aceptada: 'Cancelación aceptada por el receptor',
-  plazo_vencido: 'Cancelado por plazo vencido', rechazada: 'El receptor rechazó la cancelación',
+  plazo_vencido: 'Cancelado por plazo vencido', rechazada: 'El receptor rechazó la cancelación', quitado_prueba: 'Quitado (prueba, sin cancelación)',
+}
+// Cuándo se timbra (proveedor.momento / pendientes.momento).
+export const MOMENTO_LABEL: Record<string, string> = {
+  al_pagar: 'al cobrar (PUE)', al_facturar: 'al facturar (PPD, con complementos de pago)', al_enviar: 'al enviar la factura',
 }
 export const FUENTE_TC_LABEL: Record<FuenteTc, string> = { books: 'El de Books', banxico: 'FIX de Banxico', manual: 'Manual' }
 export function formatFechaHora(iso?: string | null) {
