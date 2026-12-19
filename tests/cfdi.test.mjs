@@ -9,6 +9,21 @@ const api = read('../src/lib/api.ts').replace(/import\.meta\.env\.DEV/g, 'true')
 const lib = await import(toModule(read('../src/lib/cfdi.ts').replace("from './api'", `from '${toModule(api)}'`)))
 const xlsx = await import(toModule(read('../src/lib/xlsx.ts')))
 
+test('desglose honorarios/gastos: proporcional al CFDI, null sin líneas, totales por moneda', () => {
+  // Factura MXN timbrada en USD (datos del Sandbox, PRB-000587-1): las líneas vienen en MXN.
+  const conv = { tipo: 'I', estado: 'vigente', moneda: 'USD', total: 58.23, facturas: [{ total: 1160, subtotal: 1000, iva: 160, subtotal_cfdi: 50.2, iva_cfdi: 8.03, total_cfdi: 58.23,
+    lineas: [{ linea_id: 'a', concepto: 'honorarios', base: 1000, iva: 160, importe: 1160 }] }] }
+  assert.deepEqual(lib.desgloseCfdi(conv), { honorarios: 50.2, iva_honorarios: 8.03, gastos: 0, iva_gastos: 0, sin_clasificar: 0 })
+  const mixto = { tipo: 'I', estado: 'vigente', moneda: 'MXN', total: 1740, facturas: [{ total: 1740, subtotal_cfdi: 1500, iva_cfdi: 240, lineas: [
+    { linea_id: 'h', concepto: 'honorarios', base: 1000, iva: 160, importe: 1160 }, { linea_id: 'g', concepto: 'gastos', base: 500, iva: 80, importe: 580 },
+    { linea_id: 'x', concepto: 'gastos', base: 99, iva: 0, importe: 99, excluido: true }] }] }
+  assert.deepEqual(lib.desgloseCfdi(mixto), { honorarios: 1000, iva_honorarios: 160, gastos: 500, iva_gastos: 80, sin_clasificar: 0 })
+  assert.equal(lib.desgloseCfdi({ tipo: 'I', facturas: [{ total: 1740, lineas: null }] }), null)
+  assert.equal(lib.desgloseCfdi({ tipo: 'P', facturas: mixto.facturas }), null)
+  const t = lib.totalesPorMoneda([mixto, { ...mixto, estado: 'cancelado' }, { tipo: 'I', estado: 'vigente', moneda: 'MXN', total: 100, facturas: [] }, conv])
+  assert.deepEqual(t.map(x => [x.moneda, x.cfdi, x.total, x.honorarios, x.gastos, x.sin_desglose]), [['MXN', 2, 1840, 1000, 500, 1], ['USD', 1, 58.23, 50.2, 0, 0]])
+})
+
 test('capacidades: con la lista, solo lo listado; sin ella, lo anterior al 18 dic', () => {
   const ava = { capacidades: ['timbrar', 'vista_previa', 'registrar_pagos'] }
   assert.equal(lib.tieneCapacidad(ava, 'registrar_pagos'), true)

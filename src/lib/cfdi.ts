@@ -693,6 +693,45 @@ export function totalesSaldos(l: SaldoCfdi[]) {
   return [...m.values()].sort((a, b) => a.moneda.localeCompare(b.moneda))
 }
 
+// ── Desglose honorarios / gastos de un CFDI de ingreso o egreso, en la moneda del CFDI ──
+// Sale de facturas[].lineas: cada línea trae su concepto y su base e IVA en la moneda de la factura. Por factura se reparte
+// en proporción a su subtotal_cfdi e iva_cfdi (así cuadra con el CFDI aunque se haya timbrado en otra moneda).
+// null = sin líneas (p. ej. importados de Creator) o complemento de pago: no se puede desglosar.
+export interface Desglose { honorarios: number; iva_honorarios: number; gastos: number; iva_gastos: number; sin_clasificar: number }
+export function desgloseCfdi(c: Pick<Cfdi, 'tipo' | 'facturas'>): Desglose | null {
+  if (c.tipo === 'P' || !c.facturas?.length) return null
+  const d: Desglose = { honorarios: 0, iva_honorarios: 0, gastos: 0, iva_gastos: 0, sin_clasificar: 0 }
+  for (const f of c.facturas) {
+    const ls = (f.lineas ?? []).filter(l => !l.excluido)
+    if (!ls.length) return null
+    const sb = ls.reduce((t, l) => t + Number(l.base || 0), 0), si = ls.reduce((t, l) => t + Number(l.iva || 0), 0)
+    const rb = f.subtotal_cfdi != null && sb ? f.subtotal_cfdi / sb : 1, ri = f.iva_cfdi != null && si ? f.iva_cfdi / si : 1
+    for (const l of ls) {
+      const base = Number(l.base || 0) * rb, iva = Number(l.iva || 0) * ri
+      if (l.concepto === 'honorarios') { d.honorarios += base; d.iva_honorarios += iva }
+      else if (l.concepto === 'gastos') { d.gastos += base; d.iva_gastos += iva }
+      else d.sin_clasificar += base + iva
+    }
+  }
+  return { honorarios: r2(d.honorarios), iva_honorarios: r2(d.iva_honorarios), gastos: r2(d.gastos), iva_gastos: r2(d.iva_gastos), sin_clasificar: r2(d.sin_clasificar) }
+}
+// Totales por moneda de los CFDI que cuentan: vigentes o con cancelación en proceso, sin complementos (los de egreso restan).
+export interface TotalMoneda extends Desglose { moneda: string; total: number; cfdi: number; sin_desglose: number }
+export function totalesPorMoneda(l: Cfdi[]): TotalMoneda[] {
+  const m = new Map<string, TotalMoneda>()
+  for (const c of l) {
+    if (c.tipo === 'P' || (c.estado !== 'vigente' && c.estado !== 'cancelacion_en_proceso')) continue
+    const s = c.tipo === 'E' ? -1 : 1, mon = c.moneda || '—'
+    const t = m.get(mon) ?? { moneda: mon, total: 0, cfdi: 0, sin_desglose: 0, honorarios: 0, iva_honorarios: 0, gastos: 0, iva_gastos: 0, sin_clasificar: 0 }
+    t.cfdi++; t.total = r2(t.total + s * Number(c.total || 0))
+    const d = desgloseCfdi(c)
+    if (!d) t.sin_desglose++
+    else for (const k of ['honorarios', 'iva_honorarios', 'gastos', 'iva_gastos', 'sin_clasificar'] as const) t[k] = r2(t[k] + s * d[k])
+    m.set(mon, t)
+  }
+  return [...m.values()].sort((a, b) => a.moneda.localeCompare(b.moneda))
+}
+
 // ── Columnas de Excel de cada reporte ──
 const ORIGEN = (c: Cfdi) => ORIGEN_LABEL[c.origen] ?? c.origen
 const pagadoComplemento = (c: Cfdi) => r2((c.documentos ?? []).reduce((s, d) => s + Number(d.importe_pagado ?? 0), 0))
@@ -704,6 +743,8 @@ export const COLS_CFDI: Columna<Cfdi>[] = [
   { titulo: 'Receptor', valor: c => c.receptor?.nombre ?? '', ancho: 30 }, { titulo: 'Razón social hija', valor: c => c.receptor && !c.receptor.principal ? 'Sí' : '', ancho: 10 },
   { titulo: 'Facturas', valor: c => facturasCfdi(c).join(', '), ancho: 24 }, { titulo: 'Parte', valor: c => etiquetaParte(c), ancho: 12 },
   { titulo: 'Pago', valor: c => c.payment_id ?? '' }, { titulo: 'Prebill', valor: c => c.prebill_id ?? '', formato: 'entero', ancho: 8 },
+  { titulo: 'Honorarios', valor: c => desgloseCfdi(c)?.honorarios ?? null, formato: 'numero' }, { titulo: 'IVA honorarios', valor: c => desgloseCfdi(c)?.iva_honorarios ?? null, formato: 'numero' },
+  { titulo: 'Gastos', valor: c => desgloseCfdi(c)?.gastos ?? null, formato: 'numero' }, { titulo: 'IVA gastos', valor: c => desgloseCfdi(c)?.iva_gastos ?? null, formato: 'numero' },
   { titulo: 'Total', valor: c => c.tipo === 'P' ? pagadoComplemento(c) : c.total, formato: 'numero' }, { titulo: 'Moneda', valor: c => c.moneda ?? '', ancho: 8 },
   { titulo: 'Tipo de cambio', valor: c => c.tipo_cambio ?? null, formato: 'numero' }, { titulo: 'Método', valor: c => c.metodo_pago ?? '', ancho: 8 },
   { titulo: 'Forma', valor: c => c.forma_pago ?? '', ancho: 8 }, { titulo: 'UUID', valor: c => c.uuid ?? '', ancho: 38 }, { titulo: 'Estatus SAT', valor: c => c.status_sat ?? '', ancho: 14 },
