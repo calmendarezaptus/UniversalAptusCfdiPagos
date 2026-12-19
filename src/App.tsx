@@ -14,7 +14,7 @@ import { RegistrarPago } from '@/components/RegistrarPago'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { gradientBtnCls, inputCls, useTheme } from '@/lib/ui'
-import { avisoAmbiente, esProduccion,
+import { tieneCapacidad, avisoAmbiente, esProduccion,
   borradorComplementoManual, borradorComplementoPath, clientesDe, clientesDePagos, getArchivo, COLS_CFDI, COLS_DOCS_COMPLEMENTO, COLS_PAGOS, describirFiltro, docsComplementos, ESTADO_LABEL, esperarTrabajo, etiquetaParte, facturasCfdi, filtrarCfdis, filtrarPagos,
   formatFecha, formatMoney, getCfdis, getPagos, idsDeTrabajo, monedasDe, getProveedor, prepararComplemento, prepararComplementoManual, serieFolio,
   timbrarComplemento, timbrarComplementoManual,
@@ -34,13 +34,17 @@ function App() {
   const [modal, setModal] = useState<Modal>({ isOpen: !org, type: 'error', title: 'Error de Inicialización', message: 'No se detectó la organización relacionada. Es necesario incluir el parámetro "organization_id" en la URL.' })
   const [prov, setProv] = useState<{ p: Proveedor | null; error: string }>({ p: null, error: '' })
   useEffect(() => { if (org) getProveedor(org).then(p => setProv({ p, error: '' })).catch(e => setProv({ p: null, error: e instanceof Error ? e.message : 'No se pudo consultar el proveedor.' })) }, [org])
-  const puedeTimbrar = timbraEnPantallas(prov.p) && !!prov.p?.activo && prov.p?.api?.configurada !== false
+  const puedeTimbrar = timbraEnPantallas(prov.p) && tieneCapacidad(prov.p, 'complemento') && !!prov.p?.activo && prov.p?.api?.configurada !== false
+  const puedeRegistrar = tieneCapacidad(prov.p, 'registrar_pagos')
+  const pestanas = PESTANAS.filter(([k]) => k === 'books' || puedeRegistrar)
   // Por qué no se puede timbrar (ni registrar un pago con su complemento) desde aquí, o null.
   const motivoSinTimbrar = puedeTimbrar ? null : !prov.p ? (prov.error || 'Consultando el proveedor de CFDI…')
     : prov.p.proveedor === 'hibrido' && !timbraEnPantallas(prov.p) ? 'Con el proveedor híbrido el timbrado desde esta pantalla aún no está habilitado.'
-    : !timbraEnPantallas(prov.p) ? 'Este despacho no timbra con Aptus.' : !prov.p.activo ? 'El CFDI con Aptus está desactivado en este despacho.' : 'Falta configurar la conexión con el servicio de timbrado.'
+    : !timbraEnPantallas(prov.p) ? 'Este despacho no timbra con Aptus.' : !tieneCapacidad(prov.p, 'complemento') ? 'El servidor de esta instancia no timbra complementos desde las pantallas.' : !prov.p.activo ? 'El CFDI con Aptus está desactivado en este despacho.' : 'Falta configurar la conexión con el servicio de timbrado.'
   // Dos formas de llegar al complemento: desde un pago que ya está en Books, o registrando el pago aquí (Books + complemento en un paso).
   const [pestana, setPestana] = useState<Pestana>(() => new URLSearchParams(window.location.search).get('pestana') === 'registrar' ? 'registrar' : 'books')
+  // Sin registrar_pagos en el servidor (p. ej. ?pestana=registrar en otra instancia) se vuelve a la de Books.
+  useEffect(() => { if (prov.p && !puedeRegistrar && pestana === 'registrar') setPestana('books') }, [prov.p, puedeRegistrar, pestana])
 
   const [data, setData] = useState<{ pagos: Pago[]; ppd: number; hechos: Cfdi[] } | null>(null)
   const [loading, setLoading] = useState(false)
@@ -150,7 +154,7 @@ function App() {
 
         <div className="relative z-10 mb-4 print:hidden">
           <div role="tablist" aria-label="Cómo generar el complemento" className="flex flex-wrap gap-1 bg-slate-50 p-1 rounded-lg border border-slate-200 w-max max-w-full">
-            {PESTANAS.map(([k, l]) => (
+            {pestanas.map(([k, l]) => (
               <button key={k} type="button" role="tab" aria-selected={pestana === k} disabled={timbrando}
                 className={cn('px-3 h-9 text-sm font-semibold rounded-md border whitespace-nowrap disabled:opacity-40', pestana === k ? 'bg-white text-theme-text shadow-sm border-slate-200' : 'text-slate-500 border-transparent hover:bg-theme-light')}
                 onClick={() => setPestana(k)}>{l}</button>
@@ -159,13 +163,13 @@ function App() {
           <p className="mt-1.5 text-xs text-slate-500">{pestana === 'books' ? 'El pago ya está registrado en Books: elige el pago y timbra solo su complemento.' : 'El pago todavía no está en Books: captúralo aquí y se registra en Books y se timbra su complemento en un solo paso.'}</p>
         </div>
 
-        {pestana === 'registrar' && org && (
+        {pestana === 'registrar' && puedeRegistrar && org && (
           <section role="tabpanel" aria-label="Registrar pago y timbrar complemento" className="relative z-10 border border-slate-200 rounded-xl bg-white p-3 sm:p-4 min-w-0 print:hidden">
             <RegistrarPago org={org} motivoSinTimbrar={motivoSinTimbrar} produccion={esProduccion(prov.p)} onCambio={() => void load()} />
           </section>
         )}
 
-        <div role="tabpanel" aria-label="Complemento de un pago de Books" hidden={pestana !== 'books'} className="relative z-10 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] gap-4 items-start print:block" inert={timbrando}>
+        <div role="tabpanel" aria-label="Complemento de un pago de Books" hidden={pestana !== 'books' && puedeRegistrar} className="relative z-10 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] gap-4 items-start print:block" inert={timbrando}>
           <div className="space-y-4 min-w-0">
             <section className={cn('border border-slate-200 rounded-xl bg-white p-3 sm:p-4', soloImprimir === 'hechos' && 'print:hidden')}>
               <EncabezadoImpresion titulo="Pagos por complementar" lineas={[filtroP || 'Sin filtros', `${pagosF.length} pago(s)`]} />
@@ -320,7 +324,7 @@ function App() {
                         {d.complementos!.map(x => <option key={x.complemento} value={x.complemento}>Complemento {x.complemento} · {x.receptor?.rfc || x.receptor?.nombre || 'receptor'}</option>)}
                       </select>
                     )}
-                    <BotonesVistaPrevia key={sel ?? ''} disabled={!d.puede_timbrar || prep.loading || timbrando || !!errorManual}
+                    <BotonesVistaPrevia key={sel ?? ''} disabled={!d.puede_timbrar || !tieneCapacidad(prov.p, 'vista_previa') || prep.loading || timbrando || !!errorManual}
                       title={!d.puede_timbrar ? 'Primero resuelve lo que impide timbrar' : errorManual || undefined}
                       obtener={f => { const docs = documentosManual(); const n = Math.min(compVer, d.complementos?.length || 1); return docs ? borradorComplementoManual(org!, sel!, docs, opts, n, f) : getArchivo(org!, borradorComplementoPath(sel!, opts, n, f)) }}
                       nombre={f => `Borrador-complemento-${pago?.payment_number ?? sel}${(d.complementos?.length ?? 0) > 1 ? '-' + compVer : ''}.${f}`} />

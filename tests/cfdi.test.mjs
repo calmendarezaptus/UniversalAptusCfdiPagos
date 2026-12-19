@@ -9,6 +9,16 @@ const api = read('../src/lib/api.ts').replace(/import\.meta\.env\.DEV/g, 'true')
 const lib = await import(toModule(read('../src/lib/cfdi.ts').replace("from './api'", `from '${toModule(api)}'`)))
 const xlsx = await import(toModule(read('../src/lib/xlsx.ts')))
 
+test('capacidades: con la lista, solo lo listado; sin ella, lo anterior al 18 dic', () => {
+  const ava = { capacidades: ['timbrar', 'vista_previa', 'registrar_pagos'] }
+  assert.equal(lib.tieneCapacidad(ava, 'registrar_pagos'), true)
+  assert.equal(lib.tieneCapacidad(ava, 'cancelar'), false)
+  assert.equal(lib.tieneCapacidad({ capacidades: [] }, 'timbrar'), false)
+  for (const c of ['timbrar', 'vista_previa', 'cancelar', 'complemento', 'dividir', 'agrupar']) assert.equal(lib.tieneCapacidad({}, c), true, c)
+  for (const c of ['quitar_prueba', 'registrar_pagos', 'datos_fiscales_editables', 'catalogos_fiscales', 'importar_creator']) assert.equal(lib.tieneCapacidad({}, c), false, c)
+  assert.equal(lib.tieneCapacidad(null, 'timbrar'), true)
+})
+
 test('ambiente: producción solo si el servidor dice modo produccion', () => {
   assert.equal(lib.esProduccion({ modo: 'produccion' }), true)
   assert.equal(lib.esProduccion({ modo: 'prueba' }), false)

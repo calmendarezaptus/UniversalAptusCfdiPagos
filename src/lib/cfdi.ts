@@ -9,6 +9,7 @@ export interface Option { ID: string; display: string; secondary?: string; fotoU
 export type Estado = 'timbrando' | 'vigente' | 'cancelacion_en_proceso' | 'cancelado' | 'error'
 export interface Proveedor {
   proveedor: string; proveedor_nombre?: string; activo: boolean; modo?: string; emisor?: string; momento?: 'al_pagar' | 'al_facturar' | 'al_enviar'
+  capacidades?: string[] // lo que soporta el servidor de esta instancia (los servidores anteriores no lo mandan)
   api?: { configurada: boolean; faltan?: string[]; error?: string | null; host?: string }
   trabajos_en_curso?: unknown[]
   adjuntos?: ResumenAdjuntos
@@ -24,6 +25,13 @@ export const esProduccion = (p?: Pick<Proveedor, 'modo'> | null) => p?.modo === 
 export const avisoAmbiente = (produccion: boolean, varios = false) => produccion
   ? `PRODUCCIÓN: ${varios ? 'son CFDI reales' : 'es un CFDI real'} ante el SAT y consume${varios ? 'n' : ''} timbre${varios ? 's' : ''}. Para deshacerlo hay que cancelarlo.`
   : `Modo prueba: no exist${varios ? 'en' : 'e'} ante el SAT.`
+// Capacidades del servidor (GET cfdi/proveedor → capacidades). Si las manda, se muestra solo lo listado.
+// Si no (servidor anterior), se muestra lo que ya había antes del 18 dic y se oculta lo nuevo, que daría 404.
+export type Capacidad = 'timbrar' | 'vista_previa' | 'cancelar' | 'quitar_prueba' | 'complemento' | 'registrar_pagos' | 'dividir' | 'agrupar'
+  | 'datos_fiscales_editables' | 'catalogos_fiscales' | 'importar_creator'
+export const CAPACIDADES_NUEVAS: Capacidad[] = ['quitar_prueba', 'registrar_pagos', 'datos_fiscales_editables', 'catalogos_fiscales', 'importar_creator']
+export const tieneCapacidad = (p: Pick<Proveedor, 'capacidades'> | null | undefined, c: Capacidad) =>
+  Array.isArray(p?.capacidades) ? p.capacidades.includes(c) : !CAPACIDADES_NUEVAS.includes(c)
 export const timbraEnPantallas = (p?: Proveedor | null) => p?.proveedor === 'aptus' || (p?.proveedor === 'hibrido' && p.hibrido?.timbrar_en_pantallas === true)
 // ── Archivos adjuntos en Books (ReportesSandbox ya no los guarda en disco) ──
 export type EstadoAdjunto = 'pendiente' | 'subido' | 'error' | 'eliminado'
