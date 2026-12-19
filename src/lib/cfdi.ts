@@ -680,14 +680,19 @@ export function filtrarSaldos(l: SaldoCfdi[], situacion: FiltroSaldo, incluirCan
   })
 }
 // Totales por moneda (sin los cancelados).
-export function totalesSaldos(l: SaldoCfdi[]) {
-  const m = new Map<string, { moneda: string; cfdi: number; total: number; complementado: number; insoluto: number; sinComplemento: number; porCobrar: number }>()
+// Totales por moneda (sin cancelados), con el desglose honorarios / gastos de los CFDI que lo traen.
+export interface TotalSaldos extends Desglose { moneda: string; cfdi: number; total: number; complementado: number; insoluto: number; sinComplemento: number; porCobrar: number; sin_desglose: number }
+export function totalesSaldos(l: SaldoCfdi[]): TotalSaldos[] {
+  const m = new Map<string, TotalSaldos>()
   for (const s of l) {
     if (s.situacion === 'cancelado') continue
     const k = s.c.moneda ?? '—'
-    const t = m.get(k) ?? { moneda: k, cfdi: 0, total: 0, complementado: 0, insoluto: 0, sinComplemento: 0, porCobrar: 0 }
+    const t = m.get(k) ?? { moneda: k, cfdi: 0, total: 0, complementado: 0, insoluto: 0, sinComplemento: 0, porCobrar: 0, sin_desglose: 0, honorarios: 0, iva_honorarios: 0, gastos: 0, iva_gastos: 0, sin_clasificar: 0 }
     t.cfdi++; t.total = r2(t.total + s.total); t.complementado = r2(t.complementado + s.complementado); t.insoluto = r2(t.insoluto + s.insoluto)
     t.sinComplemento = r2(t.sinComplemento + s.sinComplemento); t.porCobrar = r2(t.porCobrar + s.porCobrar)
+    const d = desgloseCfdi(s.c)
+    if (!d) t.sin_desglose++
+    else for (const x of ['honorarios', 'iva_honorarios', 'gastos', 'iva_gastos', 'sin_clasificar'] as const) t[x] = r2(t[x] + d[x])
     m.set(k, t)
   }
   return [...m.values()].sort((a, b) => a.moneda.localeCompare(b.moneda))
@@ -715,22 +720,6 @@ export function desgloseCfdi(c: Pick<Cfdi, 'tipo' | 'facturas'>): Desglose | nul
   }
   return { honorarios: r2(d.honorarios), iva_honorarios: r2(d.iva_honorarios), gastos: r2(d.gastos), iva_gastos: r2(d.iva_gastos), sin_clasificar: r2(d.sin_clasificar) }
 }
-// Totales por moneda de los CFDI que cuentan: vigentes o con cancelación en proceso, sin complementos (los de egreso restan).
-export interface TotalMoneda extends Desglose { moneda: string; total: number; cfdi: number; sin_desglose: number }
-export function totalesPorMoneda(l: Cfdi[]): TotalMoneda[] {
-  const m = new Map<string, TotalMoneda>()
-  for (const c of l) {
-    if (c.tipo === 'P' || (c.estado !== 'vigente' && c.estado !== 'cancelacion_en_proceso')) continue
-    const s = c.tipo === 'E' ? -1 : 1, mon = c.moneda || '—'
-    const t = m.get(mon) ?? { moneda: mon, total: 0, cfdi: 0, sin_desglose: 0, honorarios: 0, iva_honorarios: 0, gastos: 0, iva_gastos: 0, sin_clasificar: 0 }
-    t.cfdi++; t.total = r2(t.total + s * Number(c.total || 0))
-    const d = desgloseCfdi(c)
-    if (!d) t.sin_desglose++
-    else for (const k of ['honorarios', 'iva_honorarios', 'gastos', 'iva_gastos', 'sin_clasificar'] as const) t[k] = r2(t[k] + s * d[k])
-    m.set(mon, t)
-  }
-  return [...m.values()].sort((a, b) => a.moneda.localeCompare(b.moneda))
-}
 
 // ── Columnas de Excel de cada reporte ──
 const ORIGEN = (c: Cfdi) => ORIGEN_LABEL[c.origen] ?? c.origen
@@ -743,8 +732,6 @@ export const COLS_CFDI: Columna<Cfdi>[] = [
   { titulo: 'Receptor', valor: c => c.receptor?.nombre ?? '', ancho: 30 }, { titulo: 'Razón social hija', valor: c => c.receptor && !c.receptor.principal ? 'Sí' : '', ancho: 10 },
   { titulo: 'Facturas', valor: c => facturasCfdi(c).join(', '), ancho: 24 }, { titulo: 'Parte', valor: c => etiquetaParte(c), ancho: 12 },
   { titulo: 'Pago', valor: c => c.payment_id ?? '' }, { titulo: 'Prebill', valor: c => c.prebill_id ?? '', formato: 'entero', ancho: 8 },
-  { titulo: 'Honorarios', valor: c => desgloseCfdi(c)?.honorarios ?? null, formato: 'numero' }, { titulo: 'IVA honorarios', valor: c => desgloseCfdi(c)?.iva_honorarios ?? null, formato: 'numero' },
-  { titulo: 'Gastos', valor: c => desgloseCfdi(c)?.gastos ?? null, formato: 'numero' }, { titulo: 'IVA gastos', valor: c => desgloseCfdi(c)?.iva_gastos ?? null, formato: 'numero' },
   { titulo: 'Total', valor: c => c.tipo === 'P' ? pagadoComplemento(c) : c.total, formato: 'numero' }, { titulo: 'Moneda', valor: c => c.moneda ?? '', ancho: 8 },
   { titulo: 'Tipo de cambio', valor: c => c.tipo_cambio ?? null, formato: 'numero' }, { titulo: 'Método', valor: c => c.metodo_pago ?? '', ancho: 8 },
   { titulo: 'Forma', valor: c => c.forma_pago ?? '', ancho: 8 }, { titulo: 'UUID', valor: c => c.uuid ?? '', ancho: 38 }, { titulo: 'Estatus SAT', valor: c => c.status_sat ?? '', ancho: 14 },
@@ -779,7 +766,10 @@ export const COLS_SALDOS: Columna<SaldoCfdi>[] = [
   { titulo: 'Prueba', valor: s => s.c.prueba ? 'Sí' : '', ancho: 8 }, { titulo: 'Timbrado', valor: s => fechaCfdi(s.c), formato: 'fecha' },
   { titulo: 'Cliente', valor: s => s.c.cliente?.nombre ?? '', ancho: 30 }, { titulo: 'RFC receptor', valor: s => s.c.receptor_rfc ?? '', ancho: 15 },
   { titulo: 'Facturas', valor: s => facturasCfdi(s.c).join(', '), ancho: 24 }, { titulo: 'Método', valor: s => s.c.metodo_pago ?? '', ancho: 8 },
-  { titulo: 'Moneda', valor: s => s.c.moneda ?? '', ancho: 8 }, { titulo: 'Total', valor: s => s.total, formato: 'numero' },
+  { titulo: 'Moneda', valor: s => s.c.moneda ?? '', ancho: 8 },
+  { titulo: 'Honorarios', valor: s => desgloseCfdi(s.c)?.honorarios ?? null, formato: 'numero' }, { titulo: 'IVA honorarios', valor: s => desgloseCfdi(s.c)?.iva_honorarios ?? null, formato: 'numero' },
+  { titulo: 'Gastos', valor: s => desgloseCfdi(s.c)?.gastos ?? null, formato: 'numero' }, { titulo: 'IVA gastos', valor: s => desgloseCfdi(s.c)?.iva_gastos ?? null, formato: 'numero' },
+  { titulo: 'Total', valor: s => s.total, formato: 'numero' },
   { titulo: 'Pagado con complemento', valor: s => s.complementado, formato: 'numero' }, { titulo: 'Saldo insoluto', valor: s => s.insoluto, formato: 'numero' },
   { titulo: 'Cobrado sin complemento', valor: s => s.sinComplemento, formato: 'numero' }, { titulo: 'Por cobrar', valor: s => s.porCobrar, formato: 'numero' },
   { titulo: 'Situación', valor: s => SITUACION_LABEL[s.situacion], ancho: 18 },

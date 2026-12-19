@@ -20,8 +20,10 @@ test('desglose honorarios/gastos: proporcional al CFDI, null sin líneas, totale
   assert.deepEqual(lib.desgloseCfdi(mixto), { honorarios: 1000, iva_honorarios: 160, gastos: 500, iva_gastos: 80, sin_clasificar: 0 })
   assert.equal(lib.desgloseCfdi({ tipo: 'I', facturas: [{ total: 1740, lineas: null }] }), null)
   assert.equal(lib.desgloseCfdi({ tipo: 'P', facturas: mixto.facturas }), null)
-  const t = lib.totalesPorMoneda([mixto, { ...mixto, estado: 'cancelado' }, { tipo: 'I', estado: 'vigente', moneda: 'MXN', total: 100, facturas: [] }, conv])
-  assert.deepEqual(t.map(x => [x.moneda, x.cfdi, x.total, x.honorarios, x.gastos, x.sin_desglose]), [['MXN', 2, 1840, 1000, 500, 1], ['USD', 1, 58.23, 50.2, 0, 0]])
+  const sal = (c, situacion = 'pue') => ({ c, situacion, total: c.total, complementado: 0, insoluto: 0, sinComplemento: 0, porCobrar: 0, complementos: [], cobros: [] })
+  const t = lib.totalesSaldos([sal(mixto), sal({ ...mixto }, 'cancelado'), sal({ tipo: 'I', estado: 'vigente', moneda: 'MXN', total: 100, facturas: [] }), sal(conv)])
+  assert.deepEqual(t.map(x => [x.moneda, x.cfdi, x.total, x.honorarios, x.iva_honorarios, x.gastos, x.iva_gastos, x.sin_desglose]),
+    [['MXN', 2, 1840, 1000, 160, 500, 80, 1], ['USD', 1, 58.23, 50.2, 8.03, 0, 0, 0]])
 })
 
 test('capacidades: con la lista, solo lo listado; sin ella, lo anterior al 18 dic', () => {
@@ -249,7 +251,7 @@ test('saldos: complementos vigentes, cancelados, cobros sin complemento y totale
   assert.deepEqual(lib.filtrarSaldos(todos, 'pue').map(s => s.c.id), [2])
   assert.deepEqual(lib.filtrarSaldos(todos, 'sin_complemento').map(s => s.c.id), [1])
   assert.deepEqual(lib.filtrarSaldos(todos, 'cancelado').map(s => s.c.id), [3])
-  assert.deepEqual(lib.totalesSaldos(todos), [
+  assert.deepEqual(lib.totalesSaldos(todos).map(({ moneda, cfdi, total, complementado, insoluto, sinComplemento, porCobrar }) => ({ moneda, cfdi, total, complementado, insoluto, sinComplemento, porCobrar })), [
     { moneda: 'MXN', cfdi: 1, total: 1000, complementado: 400, insoluto: 600, sinComplemento: 250, porCobrar: 350 },
     { moneda: 'USD', cfdi: 1, total: 500, complementado: 0, insoluto: 0, sinComplemento: 0, porCobrar: 0 }])
   // Columnas de Excel
